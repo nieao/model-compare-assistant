@@ -1,0 +1,44 @@
+{
+  "id": "bfd0e93e",
+  "timestamp": "2026-04-03 16:41:05",
+  "topic": "介绍一下 大模型和 skill 和agent 区别",
+  "question": "介绍一下 大模型和 skill 和agent 区别",
+  "mode": "example",
+  "level": 4,
+  "model_a": "gemma4",
+  "model_b": "qwen",
+  "results": {
+    "qwen": {
+      "done": true,
+      "full_text": "大模型像你的大脑，拥有海量知识但无法直接动手。Skill 好比你学会的具体技能，比如用计算器算题或查地图。Agent 则是拥有自主行动能力的你，它能调用大脑知识并运用技能，主动完成像规划旅行这样复杂的任务。简单说，大脑提供智慧，技能提供工具，而智能体是那个会主动做事的人。",
+      "time_ms": 8195,
+      "total_tokens": 79,
+      "tokens_per_second": 9.6,
+      "char_count": 136
+    },
+    "gemma4": {
+      "done": true,
+      "full_text": "同学们，可以把大模型、Skill和Agent想象成一个“超级大脑”、“工具箱”和一个“执行者”。\n\n大模型就像一个知识渊博的超级大脑，它本身很聪明，能理解语言、生成文本，但它需要指令。Skill就像这个大脑的“工具箱”，里面装着一些特定的功能，比如“查天气”或“计算平均分”。而Agent就是那个“执行者”，它负责接收你的需求，然后决定：“哦，我需要查天气”，于是它会主动调用工具箱里的“查天气”Skill，把结果交给你，从而完成复杂的任务。简单说，大模型是能力，Skill是能力模块，Agent是调用这些能力的流程和执行过程。",
+      "time_ms": 12989,
+      "total_tokens": 152,
+      "tokens_per_second": 11.7,
+      "char_count": 264
+    }
+  },
+  "rating": {
+    "winner": "gemma4",
+    "scores": {
+      "a": {
+        "engagement": 5,
+        "clarity": 4,
+        "accuracy": 4
+      },
+      "b": {
+        "clarity": 4,
+        "accuracy": 3,
+        "engagement": 4
+      }
+    },
+    "rated_at": "2026-04-03 16:44:00"
+  }
+}
