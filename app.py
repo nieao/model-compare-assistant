@@ -29,6 +29,7 @@ OLLAMA_BASE = os.environ.get("OLLAMA_BASE", "http://localhost:11434")  # 用于 
 LMSTUDIO_URL = os.environ.get("LMSTUDIO_URL", "http://localhost:1234")  # LM Studio 默认端口
 CLAUDE_CMD = "claude.cmd" if IS_WINDOWS else "claude"
 CLAUDE_MODEL = "sonnet"
+CODEX_CMD = "codex.cmd" if IS_WINDOWS else "codex"
 HISTORY_DIR = Path(__file__).parent / "history"
 HISTORY_DIR.mkdir(exist_ok=True)
 
@@ -657,7 +658,7 @@ def set_judge_config():
 
 
 def _call_judge_one(model, system_prompt, user_prompt):
-    """调用单个考官模型"""
+    """调用单个考官模型（Claude/GPT 默认走 CLI OAuth 模式）"""
     temp = JUDGE_CONFIG["temperature"]
     if model == "claude":
         api_key = JUDGE_CONFIG["api_keys"].get("ANTHROPIC_API_KEY", "")
@@ -667,9 +668,11 @@ def _call_judge_one(model, system_prompt, user_prompt):
             return _call_claude_cli_judge(system_prompt, user_prompt)
     elif model == "gpt":
         api_key = JUDGE_CONFIG["api_keys"].get("OPENAI_API_KEY", "")
-        if not api_key:
-            return "[错误] 未配置 OpenAI API Key"
-        return _call_openai_api(system_prompt, user_prompt, api_key, temp)
+        if api_key:
+            return _call_openai_api(system_prompt, user_prompt, api_key, temp)
+        else:
+            # 默认走 Codex CLI（OAuth 登录）
+            return _call_codex_cli_judge(system_prompt, user_prompt)
     elif model == "gemini":
         api_key = JUDGE_CONFIG["api_keys"].get("GEMINI_API_KEY", "")
         if not api_key:
@@ -705,6 +708,28 @@ def _call_claude_cli_judge(system_prompt, user_prompt):
         return proc.stdout.decode("utf-8").strip()
     except Exception as e:
         return f"[异常] {e}"
+
+
+def _call_codex_cli_judge(system_prompt, user_prompt):
+    """Codex CLI 考官（GPT，OAuth 登录模式）"""
+    full_prompt = ""
+    if system_prompt:
+        full_prompt += f"[系统指令]\n{system_prompt}\n\n"
+    full_prompt += f"[任务]\n{user_prompt}"
+    try:
+        proc = subprocess.run(
+            [CODEX_CMD, "-q", "--full-auto", full_prompt],
+            capture_output=True, timeout=120,
+            cwd=str(Path(__file__).parent),
+        )
+        output = proc.stdout.decode("utf-8", errors="replace").strip()
+        if not output:
+            output = proc.stderr.decode("utf-8", errors="replace").strip()
+        return output if output else "[Codex CLI 无输出]"
+    except subprocess.TimeoutExpired:
+        return "[Codex CLI 超时]"
+    except Exception as e:
+        return f"[Codex CLI 错误] {e}"
 
 
 def _call_anthropic_api(system_prompt, user_prompt, api_key, temperature):

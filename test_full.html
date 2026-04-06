@@ -1348,13 +1348,13 @@ body::before {
       <div class="settings-field" id="fieldAnthropicKey">
         <label>Anthropic API Key (Claude)</label>
         <input type="password" id="keyAnthropic" placeholder="sk-ant-...">
-        <div class="hint">不填则使用本地 Claude CLI（零成本）</div>
+        <div class="hint">不填则默认使用 Claude CLI（OAuth 登录，零成本）</div>
         <div class="key-status" id="statusAnthropic"></div>
       </div>
       <div class="settings-field" id="fieldOpenaiKey" style="display:none;">
         <label>OpenAI API Key (GPT)</label>
         <input type="password" id="keyOpenai" placeholder="sk-...">
-        <div class="hint">使用 GPT-4o 作为评测考官</div>
+        <div class="hint">不填则默认使用 Codex CLI（OAuth 登录，零成本）</div>
         <div class="key-status" id="statusOpenai"></div>
       </div>
       <div class="settings-field" id="fieldGeminiKey" style="display:none;">
