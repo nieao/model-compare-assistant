@@ -7,3 +7,6 @@ tmp_*.json
 .env
 uploads/
 app_original.py
+test_full.html
+history/
+reports/
