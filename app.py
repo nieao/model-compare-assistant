@@ -6,6 +6,7 @@
 """
 import json
 import os
+import platform
 import subprocess
 import time
 import uuid
@@ -19,14 +20,24 @@ from flask_cors import CORS
 app = Flask(__name__, static_folder=".")
 CORS(app)
 
+# ===== 跨平台命令检测 =====
+IS_WINDOWS = platform.system() == "Windows"
+
 # ===== 配置 =====
 OLLAMA_URL = "http://localhost:11434/api/chat"
 ASR_URL = "http://localhost:8099"
 TTS_URL = "http://localhost:8097"
-CLAUDE_CMD = "claude.cmd"
+CLAUDE_CMD = "claude.cmd" if IS_WINDOWS else "claude"
 CLAUDE_MODEL = "sonnet"
 HISTORY_DIR = Path(__file__).parent / "history"
 HISTORY_DIR.mkdir(exist_ok=True)
+
+# ===== 评测考官配置 =====
+JUDGE_CONFIG = {
+    "model": "claude",  # claude / gpt / gemini
+    "temperature": 0.3,
+    "api_keys": {},  # {"OPENAI_API_KEY": "...", "GEMINI_API_KEY": "...", "ANTHROPIC_API_KEY": "..."}
+}
 
 # 模型注册表
 MODELS = {
@@ -71,7 +82,6 @@ MODE_PROMPTS = {
     "example": "根据知识点，生成贴近学生生活的具体范例或类比。{level_desc}。80-150字。输出纯中文，禁止emoji、符号、markdown。",
     "quiz": "根据知识点，出一道随堂检测题（选择题或简答题），含答案。{level_desc}。80-120字。输出纯中文，禁止emoji、符号、markdown。",
     "summary": "将知识点浓缩为简明扼要的总结。{level_desc}。50-100字。输出纯中文，禁止emoji、符号、markdown。",
-    "quote": "将知识点提炼为一句朗朗上口的金句或口诀，15-30字。{level_desc}。只输出金句本身。输出纯中文。",
 }
 
 
@@ -603,6 +613,314 @@ def history():
             pass
 
     return jsonify({"items": items, "total": len(files), "stats": stats})
+
+
+# ===== 评测考官 API =====
+
+@app.route("/judge_config", methods=["GET"])
+def get_judge_config():
+    """获取考官配置"""
+    safe = {
+        "model": JUDGE_CONFIG["model"],
+        "temperature": JUDGE_CONFIG["temperature"],
+        "has_keys": {
+            "claude": bool(JUDGE_CONFIG["api_keys"].get("ANTHROPIC_API_KEY") or
+                          subprocess.run([CLAUDE_CMD, "--version"], capture_output=True, timeout=5).returncode == 0
+                          if JUDGE_CONFIG["model"] == "claude" else
+                          JUDGE_CONFIG["api_keys"].get("ANTHROPIC_API_KEY")),
+            "gpt": bool(JUDGE_CONFIG["api_keys"].get("OPENAI_API_KEY")),
+            "gemini": bool(JUDGE_CONFIG["api_keys"].get("GEMINI_API_KEY")),
+        },
+    }
+    return jsonify(safe)
+
+
+@app.route("/judge_config", methods=["POST"])
+def set_judge_config():
+    """设置考官配置"""
+    data = request.json or {}
+    if "model" in data and data["model"] in ("claude", "gpt", "gemini"):
+        JUDGE_CONFIG["model"] = data["model"]
+    if "temperature" in data:
+        JUDGE_CONFIG["temperature"] = max(0.0, min(2.0, float(data["temperature"])))
+    if "api_keys" in data:
+        for k, v in data["api_keys"].items():
+            if k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY") and v:
+                JUDGE_CONFIG["api_keys"][k] = v
+    return jsonify({"ok": True, "config": {
+        "model": JUDGE_CONFIG["model"],
+        "temperature": JUDGE_CONFIG["temperature"],
+    }})
+
+
+def _call_judge(system_prompt, user_prompt):
+    """统一调用评测考官（根据 JUDGE_CONFIG 选择模型）"""
+    model = JUDGE_CONFIG["model"]
+    temp = JUDGE_CONFIG["temperature"]
+
+    if model == "claude":
+        # 优先用 CLI，有 API Key 则用 API
+        api_key = JUDGE_CONFIG["api_keys"].get("ANTHROPIC_API_KEY", "")
+        if api_key:
+            return _call_anthropic_api(system_prompt, user_prompt, api_key, temp)
+        else:
+            return _call_claude_cli_judge(system_prompt, user_prompt)
+
+    elif model == "gpt":
+        api_key = JUDGE_CONFIG["api_keys"].get("OPENAI_API_KEY", "")
+        if not api_key:
+            return "[错误] 未配置 OpenAI API Key"
+        return _call_openai_api(system_prompt, user_prompt, api_key, temp)
+
+    elif model == "gemini":
+        api_key = JUDGE_CONFIG["api_keys"].get("GEMINI_API_KEY", "")
+        if not api_key:
+            return "[错误] 未配置 Gemini API Key"
+        return _call_gemini_api(system_prompt, user_prompt, api_key, temp)
+
+    return "[错误] 未知考官模型"
+
+
+def _call_claude_cli_judge(system_prompt, user_prompt):
+    """Claude CLI 考官"""
+    cmd = [CLAUDE_CMD, "-p", "--model", CLAUDE_MODEL, "--output-format", "text"]
+    if system_prompt:
+        cmd.extend(["--system-prompt", system_prompt])
+    try:
+        proc = subprocess.run(cmd, input=user_prompt.encode("utf-8"), capture_output=True, timeout=120)
+        if proc.returncode != 0:
+            return f"[Claude CLI 错误] {proc.stderr.decode('utf-8', errors='replace')}"
+        return proc.stdout.decode("utf-8").strip()
+    except Exception as e:
+        return f"[异常] {e}"
+
+
+def _call_anthropic_api(system_prompt, user_prompt, api_key, temperature):
+    """Anthropic API 考官"""
+    url = "https://api.anthropic.com/v1/messages"
+    body = {
+        "model": "claude-sonnet-4-20250514",
+        "max_tokens": 1024,
+        "temperature": temperature,
+        "messages": [{"role": "user", "content": user_prompt}],
+    }
+    if system_prompt:
+        body["system"] = system_prompt
+    payload = json.dumps(body).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+    }
+    try:
+        req = urllib.request.Request(url, data=payload, headers=headers)
+        resp = urllib.request.urlopen(req, timeout=120)
+        data = json.loads(resp.read().decode("utf-8"))
+        return data.get("content", [{}])[0].get("text", "")
+    except Exception as e:
+        return f"[Anthropic API 错误] {e}"
+
+
+def _call_openai_api(system_prompt, user_prompt, api_key, temperature):
+    """OpenAI API 考官"""
+    url = "https://api.openai.com/v1/chat/completions"
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({"role": "user", "content": user_prompt})
+    body = {
+        "model": "gpt-4o",
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": 1024,
+    }
+    payload = json.dumps(body).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    try:
+        req = urllib.request.Request(url, data=payload, headers=headers)
+        resp = urllib.request.urlopen(req, timeout=120)
+        data = json.loads(resp.read().decode("utf-8"))
+        return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+    except Exception as e:
+        return f"[OpenAI API 错误] {e}"
+
+
+def _call_gemini_api(system_prompt, user_prompt, api_key, temperature):
+    """Google Gemini API 考官"""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    contents = [{"parts": [{"text": user_prompt}]}]
+    body = {
+        "contents": contents,
+        "generationConfig": {"temperature": temperature, "maxOutputTokens": 1024},
+    }
+    if system_prompt:
+        body["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+    payload = json.dumps(body).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    try:
+        req = urllib.request.Request(url, data=payload, headers=headers)
+        resp = urllib.request.urlopen(req, timeout=120)
+        data = json.loads(resp.read().decode("utf-8"))
+        candidates = data.get("candidates", [{}])
+        if candidates:
+            parts = candidates[0].get("content", {}).get("parts", [{}])
+            return parts[0].get("text", "") if parts else ""
+        return ""
+    except Exception as e:
+        return f"[Gemini API 错误] {e}"
+
+
+@app.route("/judge", methods=["POST"])
+def judge():
+    """用考官模型评判两个回答"""
+    data = request.json or {}
+    topic = data.get("topic", "")
+    question = data.get("question", "")
+    response_a = data.get("response_a", "")
+    response_b = data.get("response_b", "")
+    model_a_name = data.get("model_a_name", "模型A")
+    model_b_name = data.get("model_b_name", "模型B")
+
+    system_prompt = "你是专业的AI模型评测专家。比较两个模型的回答质量，给出客观评判。"
+    user_prompt = f"""【题目】{topic} - {question}
+
+【{model_a_name} 的回答】：
+{response_a[:1200]}
+
+【{model_b_name} 的回答】：
+{response_b[:1200]}
+
+请按以下3个子维度各打1-10分：
+- quality（内容质量）
+- relevance（切题程度）
+- presentation（表达呈现）
+
+只输出JSON：
+{{"a_quality":8,"a_relevance":7,"a_presentation":6,"b_quality":9,"b_relevance":8,"b_presentation":8,"winner":"{model_a_name}或{model_b_name}","reason":"一句话理由"}}"""
+
+    result = _call_judge(system_prompt, user_prompt)
+
+    try:
+        start = result.index("{")
+        end = result.rindex("}") + 1
+        parsed = json.loads(result[start:end])
+        return jsonify({"ok": True, "judge": parsed, "judge_model": JUDGE_CONFIG["model"]})
+    except (ValueError, json.JSONDecodeError):
+        return jsonify({"ok": False, "raw": result, "judge_model": JUDGE_CONFIG["model"]})
+
+
+# ===== 预设测试数据 =====
+DEMO_DATA = [
+    {
+        "topic": "光合作用",
+        "question": "请解释光合作用的基本过程",
+        "mode": "explain",
+        "level": 3,
+        "results": {
+            "gemma4": {
+                "full_text": "光合作用就像植物在做饭。太阳光是火，叶子是锅，二氧化碳和水是食材。植物用叶子里的叶绿素捕捉阳光的能量，把空气中的二氧化碳和从根吸收的水变成葡萄糖，这就是植物的食物。同时还会释放出氧气，就是我们呼吸需要的空气。整个过程就像一个小工厂：进去的是阳光、二氧化碳、水，出来的是糖和氧气。",
+                "time_ms": 2800, "char_count": 130, "tokens_per_second": 46.4,
+            },
+            "qwen": {
+                "full_text": "光合作用是植物利用阳光制造食物的过程。叶子里有一种叫叶绿素的绿色物质，它能吸收太阳光。植物通过叶子上的小孔吸入二氧化碳，通过根部吸收水分。在阳光的帮助下，叶绿素把二氧化碳和水转化成葡萄糖和氧气。葡萄糖是植物生长的能量来源，氧气则释放到空气中。这就是为什么森林被称为地球的肺。",
+                "time_ms": 3200, "char_count": 135, "tokens_per_second": 42.2,
+            },
+        },
+    },
+    {
+        "topic": "相对论",
+        "question": "用通俗的语言解释爱因斯坦的相对论",
+        "mode": "explain",
+        "level": 5,
+        "results": {
+            "gemma4": {
+                "full_text": "相对论的核心思想是：时间和空间不是绝对不变的，它们会随着速度和引力而变化。狭义相对论告诉我们，当你移动得越快，时间就过得越慢，而且没有什么能超过光速。广义相对论进一步说明，质量会弯曲周围的时空，就像把一个重球放在弹性布上会产生凹陷。行星绕太阳转，其实是沿着弯曲时空中的最短路径运动。GPS卫星就需要考虑相对论效应来保证定位精度。",
+                "time_ms": 3500, "char_count": 162, "tokens_per_second": 46.3,
+            },
+            "qwen": {
+                "full_text": "爱因斯坦的相对论分两部分。狭义相对论说：光速是宇宙速度上限，无论你怎么运动，测到的光速都一样。由此推导出时间膨胀——高速运动的钟走得更慢，以及质能等价E=mc²。广义相对论则把引力解释为时空的弯曲：大质量天体会让周围的时空变形，物体沿弯曲时空运动就表现为引力效应。这个理论预测了黑洞、引力波等现象，都已被观测证实。",
+                "time_ms": 3800, "char_count": 158, "tokens_per_second": 41.6,
+            },
+        },
+    },
+    {
+        "topic": "机器学习中的过拟合",
+        "question": "用做蛋糕的比喻来解释过拟合",
+        "mode": "example",
+        "level": 4,
+        "results": {
+            "gemma4": {
+                "full_text": "想象你在学做蛋糕，练习时只用了3个配方。你把每个配方的每个细节都背得滚瓜烂熟，包括面粉品牌、烤箱温度的微小波动。但当你拿到第4个新配方时，却完全不会变通。这就是过拟合——模型把训练数据的噪声和偶然特征也当成了规律来学习，反而失去了泛化能力。好的学习应该是掌握做蛋糕的通用原理，而不是死记每个配方的细枝末节。",
+                "time_ms": 3100, "char_count": 150, "tokens_per_second": 48.4,
+            },
+            "qwen": {
+                "full_text": "过拟合就像一个只会做生日蛋糕的烘焙师。他记住了生日蛋糕的一切：三层、奶油花、蜡烛位置。但当客户要求做婚礼蛋糕时，他还是按生日蛋糕的样子做，因为他只记住了特定的模式，没学会烘焙的本质。在机器学习中，模型过度记忆了训练数据的具体模式，遇到新数据就表现很差。解决方法是增加训练数据的多样性，就像让烘焙师多学几种蛋糕一样。",
+                "time_ms": 3400, "char_count": 155, "tokens_per_second": 45.6,
+            },
+        },
+    },
+    {
+        "topic": "量子纠缠",
+        "question": "量子纠缠是什么，为什么爱因斯坦称之为鬼魅般的超距作用",
+        "mode": "explain",
+        "level": 6,
+        "results": {
+            "gemma4": {
+                "full_text": "量子纠缠是两个粒子之间的一种量子关联：当两个粒子处于纠缠态时，对其中一个粒子的测量会瞬间确定另一个粒子的状态，无论它们相距多远。爱因斯坦称之为'鬼魅般的超距作用'，因为这似乎违反了信息不能超光速传递的原则。但后来贝尔不等式的实验验证表明，量子纠缠是真实存在的。关键在于：纠缠并不能用来传递信息，它只是一种统计关联。量子纠缠是量子计算和量子通信的基础资源。",
+                "time_ms": 4200, "char_count": 180, "tokens_per_second": 42.9,
+            },
+            "qwen": {
+                "full_text": "量子纠缠描述的是两个量子系统之间的非经典关联。当两个粒子纠缠后，它们的量子态无法独立描述，只能作为整体来描述。测量一个粒子会立即'影响'另一个粒子的状态，这与距离无关。爱因斯坦在EPR论文中质疑这种现象，认为量子力学不完备。但1982年阿斯佩实验以及后续更严格的实验都证实了纠缠的真实性，违反贝尔不等式。需要强调的是，纠缠不能超光速通信，因为单次测量结果是随机的。",
+                "time_ms": 4500, "char_count": 185, "tokens_per_second": 41.1,
+            },
+        },
+    },
+    {
+        "topic": "区块链",
+        "question": "向完全没有编程背景的人解释区块链的核心思想",
+        "mode": "explain",
+        "level": 2,
+        "results": {
+            "gemma4": {
+                "full_text": "区块链就像一本大家一起记的账本。以前记账只有银行一个人管，如果银行搞错了或者作弊，大家都没办法。区块链让每个人都有一本一模一样的账本，每次有人转账，所有人的账本都会同时更新。而且写上去的字是用特殊的密码锁住的，谁也改不了。这样就没人能作弊了，因为你改了自己的账本，其他人的账本不一样，一对比就发现了。",
+                "time_ms": 2500, "char_count": 140, "tokens_per_second": 56.0,
+            },
+            "qwen": {
+                "full_text": "区块链就像一串用链子连起来的盒子。每个盒子里装着一些记录，比如谁给谁转了多少钱。每个新盒子都有前一个盒子的密码，所以你不能偷偷换掉中间的盒子。最厉害的是，这串盒子不是放在一个人家里，而是每个参与的人都有一份完整的复印件。要想作弊，你得同时改所有人的复印件，这基本不可能。所以大家可以安全地交易，不需要银行在中间帮忙。",
+                "time_ms": 2900, "char_count": 148, "tokens_per_second": 51.0,
+            },
+        },
+    },
+]
+
+
+@app.route("/import_demo", methods=["POST"])
+def import_demo():
+    """一键导入预设测试数据"""
+    imported = []
+    for item in DEMO_DATA:
+        cid = str(uuid.uuid4())[:8]
+        record = {
+            "id": cid,
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "topic": item["topic"],
+            "question": item["question"],
+            "mode": item["mode"],
+            "level": item["level"],
+            "model_a": list(item["results"].keys())[0] if item["results"] else "",
+            "model_b": list(item["results"].keys())[1] if len(item["results"]) > 1 else "",
+            "results": {k: {**v, "done": True} for k, v in item["results"].items()},
+            "demo": True,
+        }
+        (HISTORY_DIR / f"{cid}.json").write_text(
+            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        imported.append({"id": cid, "topic": item["topic"]})
+
+    return jsonify({"ok": True, "count": len(imported), "items": imported})
 
 
 @app.route("/health", methods=["GET"])

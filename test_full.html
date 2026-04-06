@@ -1146,7 +1146,6 @@ body::before {
         <button class="mode-btn" data-mode="example">举例</button>
         <button class="mode-btn" data-mode="quiz">测验</button>
         <button class="mode-btn" data-mode="summary">总结</button>
-        <button class="mode-btn" data-mode="quote">金句</button>
       </div>
 
       <div class="level-group">
@@ -1175,6 +1174,7 @@ body::before {
       <button class="btn-send" id="btnSend">发送</button>
       <button class="btn-settings" id="btnSettings" title="设置">&#9881;</button>
       <button class="btn-history" id="btnHistory">历史</button>
+      <button class="btn-history" id="btnImportDemo" title="导入预设测试数据">导入演示</button>
     </div>
   </div>
 </nav>
@@ -1367,7 +1367,7 @@ body::before {
   </div>
   <div class="settings-body">
     <div class="settings-section">
-      <div class="settings-section-title">API KEYS</div>
+      <div class="settings-section-title">生成模型 API KEYS</div>
       <div class="settings-field">
         <label>DashScope (Qwen3-Coder)</label>
         <input type="password" id="keyDashscope" placeholder="sk-...">
@@ -1381,6 +1381,47 @@ body::before {
         <div class="key-status" id="statusMinimax"></div>
       </div>
     </div>
+
+    <div class="settings-section">
+      <div class="settings-section-title">评测考官设置</div>
+      <div class="settings-field">
+        <label>考官模型</label>
+        <div style="display:flex;gap:8px;margin-top:6px;">
+          <button class="mode-btn judge-model-btn active" data-judge="claude">Claude</button>
+          <button class="mode-btn judge-model-btn" data-judge="gpt">GPT</button>
+          <button class="mode-btn judge-model-btn" data-judge="gemini">Gemini</button>
+        </div>
+        <div class="hint">选择评测打分使用的模型</div>
+      </div>
+      <div class="settings-field">
+        <label>考官温度</label>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
+          <input type="range" id="judgeTemp" min="0" max="20" value="3" step="1" style="flex:1;">
+          <span id="judgeTempValue" style="font-size:0.82rem;color:var(--gray-700);min-width:32px;">0.3</span>
+        </div>
+        <div class="hint">较低温度更稳定客观，较高温度评判更多样</div>
+      </div>
+      <div class="settings-field" id="fieldAnthropicKey">
+        <label>Anthropic API Key (Claude)</label>
+        <input type="password" id="keyAnthropic" placeholder="sk-ant-...">
+        <div class="hint">不填则使用本地 Claude CLI（零成本）</div>
+        <div class="key-status" id="statusAnthropic"></div>
+      </div>
+      <div class="settings-field" id="fieldOpenaiKey" style="display:none;">
+        <label>OpenAI API Key (GPT)</label>
+        <input type="password" id="keyOpenai" placeholder="sk-...">
+        <div class="hint">使用 GPT-4o 作为评测考官</div>
+        <div class="key-status" id="statusOpenai"></div>
+      </div>
+      <div class="settings-field" id="fieldGeminiKey" style="display:none;">
+        <label>Google Gemini API Key</label>
+        <input type="password" id="keyGemini" placeholder="AIza...">
+        <div class="hint">Google AI Studio 获取，或使用下方 OAuth 登录</div>
+        <div class="key-status" id="statusGemini"></div>
+        <button class="mode-btn" id="btnGeminiOAuth" style="margin-top:8px;font-size:0.72rem;" title="通过 Google OAuth 授权（需要后端配置 OAuth Client ID）">Google OAuth 登录</button>
+      </div>
+    </div>
+
     <button class="btn-save-settings" id="btnSaveSettings">保存</button>
   </div>
 </div>
@@ -1440,6 +1481,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('btnSend').addEventListener('click', doGenerate);
   document.getElementById('btnASR').addEventListener('click', toggleASR);
+  document.getElementById('btnImportDemo').addEventListener('click', importDemoData);
   document.getElementById('inputTopic').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doGenerate(); }
   });
@@ -1640,8 +1682,21 @@ function loadSavedKeys() {
   const keys = JSON.parse(localStorage.getItem('apiKeys') || '{}');
   document.getElementById('keyDashscope').value = keys.DASHSCOPE_API_KEY || '';
   document.getElementById('keyMinimax').value = keys.MINIMAX_API_KEY || '';
+  document.getElementById('keyAnthropic').value = keys.ANTHROPIC_API_KEY || '';
+  document.getElementById('keyOpenai').value = keys.OPENAI_API_KEY || '';
+  document.getElementById('keyGemini').value = keys.GEMINI_API_KEY || '';
   updateKeyStatus('statusDashscope', keys.DASHSCOPE_API_KEY);
   updateKeyStatus('statusMinimax', keys.MINIMAX_API_KEY);
+  updateKeyStatus('statusAnthropic', keys.ANTHROPIC_API_KEY);
+  updateKeyStatus('statusOpenai', keys.OPENAI_API_KEY);
+  updateKeyStatus('statusGemini', keys.GEMINI_API_KEY);
+
+  // 恢复考官选择
+  const judgeModel = localStorage.getItem('judgeModel') || 'claude';
+  selectJudgeModel(judgeModel);
+  const judgeTemp = localStorage.getItem('judgeTemp') || '3';
+  document.getElementById('judgeTemp').value = judgeTemp;
+  document.getElementById('judgeTempValue').textContent = (parseInt(judgeTemp) / 10).toFixed(1);
 }
 
 function updateKeyStatus(elId, key) {
@@ -1659,15 +1714,41 @@ async function saveApiKeys() {
   const keys = {
     DASHSCOPE_API_KEY: document.getElementById('keyDashscope').value.trim(),
     MINIMAX_API_KEY: document.getElementById('keyMinimax').value.trim(),
+    ANTHROPIC_API_KEY: document.getElementById('keyAnthropic').value.trim(),
+    OPENAI_API_KEY: document.getElementById('keyOpenai').value.trim(),
+    GEMINI_API_KEY: document.getElementById('keyGemini').value.trim(),
   };
   localStorage.setItem('apiKeys', JSON.stringify(keys));
 
-  // 同步到后端（设置环境变量）
+  // 考官配置
+  const judgeModel = document.querySelector('.judge-model-btn.active')?.dataset.judge || 'claude';
+  const judgeTemp = parseInt(document.getElementById('judgeTemp').value) / 10;
+  localStorage.setItem('judgeModel', judgeModel);
+  localStorage.setItem('judgeTemp', document.getElementById('judgeTemp').value);
+
+  // 同步生成模型 Key 到后端
   try {
     await fetch(`${API}/set_keys`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(keys),
+      body: JSON.stringify({ DASHSCOPE_API_KEY: keys.DASHSCOPE_API_KEY, MINIMAX_API_KEY: keys.MINIMAX_API_KEY }),
+    });
+  } catch { /* 静默 */ }
+
+  // 同步考官配置到后端
+  try {
+    await fetch(`${API}/judge_config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: judgeModel,
+        temperature: judgeTemp,
+        api_keys: {
+          ANTHROPIC_API_KEY: keys.ANTHROPIC_API_KEY,
+          OPENAI_API_KEY: keys.OPENAI_API_KEY,
+          GEMINI_API_KEY: keys.GEMINI_API_KEY,
+        },
+      }),
     });
   } catch { /* 静默 */ }
 
@@ -1677,6 +1758,38 @@ async function saveApiKeys() {
   document.getElementById('settingsOverlay').classList.remove('open');
   document.getElementById('settingsPanel').classList.remove('open');
 }
+
+// ===== 考官模型切换 =====
+function selectJudgeModel(model) {
+  document.querySelectorAll('.judge-model-btn').forEach(b => b.classList.remove('active'));
+  const btn = document.querySelector(`.judge-model-btn[data-judge="${model}"]`);
+  if (btn) btn.classList.add('active');
+
+  // 显示对应 Key 输入
+  document.getElementById('fieldAnthropicKey').style.display = model === 'claude' ? '' : 'none';
+  document.getElementById('fieldOpenaiKey').style.display = model === 'gpt' ? '' : 'none';
+  document.getElementById('fieldGeminiKey').style.display = model === 'gemini' ? '' : 'none';
+}
+
+// 绑定考官按钮
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.judge-model-btn').forEach(btn => {
+    btn.addEventListener('click', () => selectJudgeModel(btn.dataset.judge));
+  });
+
+  // 考官温度滑块
+  const jt = document.getElementById('judgeTemp');
+  const jtv = document.getElementById('judgeTempValue');
+  if (jt) jt.addEventListener('input', () => { jtv.textContent = (parseInt(jt.value) / 10).toFixed(1); });
+
+  // Google OAuth 按钮（提示）
+  const oauthBtn = document.getElementById('btnGeminiOAuth');
+  if (oauthBtn) {
+    oauthBtn.addEventListener('click', () => {
+      alert('Google OAuth 需要在 Google Cloud Console 配置 OAuth Client ID，并设置回调 URL。\\n\\n推荐方式：直接在 Google AI Studio (aistudio.google.com) 生成 API Key 填入上方输入框。');
+    });
+  }
+});
 
 // ===== 核心：生成/对比 =====
 async function doGenerate() {
@@ -2219,15 +2332,57 @@ function clearChat(panel) {
 // ===== 启动时同步 API Key =====
 async function syncKeysOnLoad() {
   const keys = JSON.parse(localStorage.getItem('apiKeys') || '{}');
-  const hasKeys = Object.values(keys).some(v => v);
-  if (hasKeys) {
+
+  // 同步生成模型 Key
+  const genKeys = { DASHSCOPE_API_KEY: keys.DASHSCOPE_API_KEY, MINIMAX_API_KEY: keys.MINIMAX_API_KEY };
+  if (Object.values(genKeys).some(v => v)) {
     try {
       await fetch(`${API}/set_keys`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(keys),
+        body: JSON.stringify(genKeys),
       });
     } catch { /* 静默 */ }
+  }
+
+  // 同步考官配置
+  const judgeModel = localStorage.getItem('judgeModel') || 'claude';
+  const judgeTemp = (parseInt(localStorage.getItem('judgeTemp') || '3')) / 10;
+  try {
+    await fetch(`${API}/judge_config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: judgeModel,
+        temperature: judgeTemp,
+        api_keys: {
+          ANTHROPIC_API_KEY: keys.ANTHROPIC_API_KEY || '',
+          OPENAI_API_KEY: keys.OPENAI_API_KEY || '',
+          GEMINI_API_KEY: keys.GEMINI_API_KEY || '',
+        },
+      }),
+    });
+  } catch { /* 静默 */ }
+}
+
+// ===== 导入预设测试数据 =====
+async function importDemoData() {
+  const btn = document.getElementById('btnImportDemo');
+  btn.disabled = true;
+  btn.textContent = '导入中...';
+  try {
+    const res = await fetch(`${API}/import_demo`, { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      btn.textContent = `已导入 ${data.count} 条`;
+      setTimeout(() => { btn.textContent = '导入演示'; btn.disabled = false; }, 2000);
+    } else {
+      btn.textContent = '导入失败';
+      setTimeout(() => { btn.textContent = '导入演示'; btn.disabled = false; }, 2000);
+    }
+  } catch {
+    btn.textContent = '导入失败';
+    setTimeout(() => { btn.textContent = '导入演示'; btn.disabled = false; }, 2000);
   }
 }
 </script>

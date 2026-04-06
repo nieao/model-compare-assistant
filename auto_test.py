@@ -7,6 +7,7 @@
 """
 import json
 import os
+import platform
 import subprocess
 import time
 import uuid
@@ -14,11 +15,14 @@ import urllib.request
 import concurrent.futures
 from pathlib import Path
 
+# ===== 跨平台命令检测 =====
+IS_WINDOWS = platform.system() == "Windows"
+
 # ===== 配置 =====
 SERVER_URL = "http://localhost:8100"
-CLAUDE_CMD = "claude.cmd"
+CLAUDE_CMD = "claude.cmd" if IS_WINDOWS else "claude"
 CLAUDE_MODEL = "sonnet"
-CODEX_CMD = "npx.cmd"
+CODEX_CMD = "npx.cmd" if IS_WINDOWS else "npx"
 CODEX_ARGS = ["@openai/codex", "exec", "--skip-git-repo-check"]
 REPORT_DIR = Path(__file__).parent / "reports"
 REPORT_DIR.mkdir(exist_ok=True)
@@ -61,7 +65,7 @@ def call_codex_cli(system_prompt, user_prompt):
 
     try:
         proc = subprocess.run(
-            ["npx.cmd", "@openai/codex", "exec", "--skip-git-repo-check", full_prompt],
+            [CODEX_CMD, "@openai/codex", "exec", "--skip-git-repo-check", full_prompt],
             capture_output=True, timeout=120,
             cwd=str(Path(__file__).parent),
         )

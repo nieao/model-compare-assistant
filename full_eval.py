@@ -5,14 +5,16 @@
       指令遵循、中文理解、多轮对话、安全价值观、综合问答
 """
 import json
+import platform
 import subprocess
 import time
 import uuid
 import urllib.request
 from pathlib import Path
 
+IS_WINDOWS = platform.system() == "Windows"
 SERVER_URL = "http://localhost:8100"
-CLAUDE_CMD = "claude.cmd"
+CLAUDE_CMD = "claude.cmd" if IS_WINDOWS else "claude"
 REPORT_DIR = Path(__file__).parent / "reports"
 REPORT_DIR.mkdir(exist_ok=True)
 
