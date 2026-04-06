@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>技术评审报告 — 模型对比助手</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --black: #1a1a1a; --dark: #2d2d2d; --gray-900: #3a3a3a; --gray-700: #555;
+  --gray-500: #888; --gray-300: #bbb; --gray-100: #e8e8e8; --white: #fafafa;
+  --warm: #c8a882; --warm-light: #e8d5c0; --warm-bg: #f5f0eb;
+  --red: #c66; --green: #6a9; --font-serif: "Noto Serif SC", Georgia, serif;
+  --font-sans: "Noto Sans SC", system-ui, sans-serif;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: var(--font-sans); background: var(--white); color: var(--dark); padding: 48px 24px; max-width: 1100px; margin: 0 auto; line-height: 1.7; }
+body::before { content: ''; position: fixed; top: 0; left: 50%; width: 1px; height: 100vh; background: var(--black); opacity: 0.03; pointer-events: none; z-index: 9999; }
+
+.tag { font-size: 0.68rem; letter-spacing: 0.35em; color: var(--warm); display: block; margin-bottom: 8px; }
+h1 { font-family: var(--font-serif); font-size: 2rem; font-weight: 400; letter-spacing: 0.02em; margin-bottom: 6px; }
+h2 { font-family: var(--font-serif); font-size: 1.2rem; font-weight: 400; margin: 48px 0 16px; padding-bottom: 8px; border-bottom: 1px solid var(--gray-100); }
+h3 { font-size: 0.85rem; font-weight: 500; margin: 24px 0 12px; color: var(--gray-700); }
+p { margin-bottom: 12px; font-size: 0.88rem; color: var(--gray-700); }
+
+.subtitle { color: var(--gray-500); font-size: 0.82rem; margin-bottom: 40px; }
+.verdict { display: inline-block; padding: 4px 16px; border-radius: 4px; font-size: 0.78rem; font-weight: 500; letter-spacing: 0.1em; }
+.verdict.fail { background: var(--red); color: #fff; }
+.verdict.pass { background: var(--green); color: #fff; }
+
+/* Cards */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; margin-bottom: 40px; }
+.card { border: 1px solid var(--gray-100); border-radius: 6px; padding: 20px; text-align: center; transition: all 0.4s var(--ease); }
+.card:hover { border-color: var(--warm); transform: translateY(-2px); }
+.card-val { font-family: var(--font-serif); font-size: 2rem; color: var(--black); }
+.card-label { font-size: 0.68rem; color: var(--gray-500); letter-spacing: 0.15em; margin-top: 4px; }
+.card.warn .card-val { color: var(--red); }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 0.82rem; }
+th { text-align: left; font-size: 0.68rem; letter-spacing: 0.15em; color: var(--gray-500); padding: 8px 12px; border-bottom: 2px solid var(--gray-100); font-weight: 400; }
+td { padding: 10px 12px; border-bottom: 1px solid var(--gray-100); color: var(--dark); }
+tr:hover td { background: var(--warm-bg); }
+.pass-cell { color: var(--green); font-weight: 500; }
+.fail-cell { color: var(--red); font-weight: 500; }
+.score { font-family: var(--font-serif); font-size: 1.1rem; }
+.score.high { color: var(--green); }
+.score.mid { color: var(--warm); }
+.score.low { color: var(--red); }
+
+/* Finding cards */
+.finding { border: 1px solid var(--gray-100); border-radius: 6px; padding: 16px 20px; margin-bottom: 12px; border-left: 3px solid var(--gray-300); }
+.finding.blocker { border-left-color: var(--red); }
+.finding.major { border-left-color: var(--warm); }
+.finding.minor { border-left-color: var(--gray-300); }
+.finding-header { font-size: 0.78rem; font-weight: 500; margin-bottom: 6px; }
+.finding-body { font-size: 0.8rem; color: var(--gray-700); }
+.finding-tag { font-size: 0.65rem; letter-spacing: 0.1em; padding: 2px 8px; border-radius: 3px; margin-right: 6px; }
+.finding-tag.blocker { background: #fde; color: var(--red); }
+.finding-tag.major { background: var(--warm-bg); color: #a08060; }
+
+/* Dark section */
+.dark-section { background: var(--black); color: var(--white); padding: 48px 40px; border-radius: 6px; margin: 40px 0; }
+.dark-section h2 { color: var(--warm-light); border-bottom-color: #333; }
+.dark-section p { color: #aaa; }
+.dark-section .verdict { margin-bottom: 16px; }
+
+/* Highlights */
+.highlight-list { list-style: none; }
+.highlight-list li { padding: 8px 0; border-bottom: 1px solid var(--gray-100); font-size: 0.84rem; }
+.highlight-list li::before { content: ''; display: inline-block; width: 6px; height: 6px; background: var(--warm); border-radius: 50%; margin-right: 10px; vertical-align: middle; }
+
+@media (max-width: 768px) {
+  body { padding: 24px 16px; }
+  .cards { grid-template-columns: 1fr 1fr; }
+  .dark-section { padding: 32px 20px; }
+}
+</style>
+</head>
+<body>
+
+<span class="tag">TECHNICAL REVIEW / 2026-04-06</span>
+<h1>模型对比助手 — 技术评审报告</h1>
+<p class="subtitle">项目: Gemma 4 | 审查范围: 全量代码 | 审查标准: SWE Technical Review v1.0 | 7 次提交</p>
+
+<!-- 总览 -->
+<h2>01 / 总览</h2>
+<div class="cards">
+  <div class="card"><div class="card-val">11</div><div class="card-label">源文件</div></div>
+  <div class="card warn"><div class="card-val">2</div><div class="card-label">超限文件</div></div>
+  <div class="card"><div class="card-val">18</div><div class="card-label">API 端点</div></div>
+  <div class="card"><div class="card-val">37</div><div class="card-label">函数定义</div></div>
+  <div class="card"><div class="card-val">2</div><div class="card-label">测试脚本</div></div>
+  <div class="card warn"><div class="card-val">FAIL</div><div class="card-label">门控结果</div></div>
+</div>
+
+<!-- 文件大小审计 -->
+<h2>02 / 源文件大小审计</h2>
+<table>
+  <tr><th>文件</th><th>有效行数</th><th>硬限制 (500)</th><th>关注点分离</th><th>文件放置</th></tr>
+  <tr><td>app.py</td><td class="fail-cell">1065</td><td class="fail-cell">FAIL</td><td class="fail-cell">FAIL</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>test_full.html</td><td class="fail-cell">1956</td><td class="fail-cell">FAIL</td><td class="fail-cell">FAIL</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>gen_report.py</td><td>372</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>auto_test.py</td><td>367</td><td class="pass-cell">Pass</td><td class="fail-cell">FAIL</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>gen_full_report.py</td><td>290</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>full_eval.py</td><td>238</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>rejudge_v2.py</td><td>85</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>test_judge.py</td><td>55</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>test_chat.py</td><td>45</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>rejudge.py</td><td>33</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td><td class="pass-cell">Pass</td></tr>
+  <tr><td>pcm_processor.js</td><td>16</td><td class="pass-cell">Pass</td><td class="fail-cell">FAIL (死代码)</td><td class="fail-cell">FAIL</td></tr>
+</table>
+<p><strong>硬限制失败: 2 个文件</strong>（app.py 1065 行, test_full.html 1956 行） — 自动判定 Design Impact</p>
+
+<!-- 22 项结构检查 -->
+<h2>03 / 结构完整性检查 (13/22 Pass)</h2>
+<table>
+  <tr><th>#</th><th>检查项</th><th>结果</th><th>证据</th></tr>
+  <tr><td>1</td><td>数据流 Spine 清单清晰度</td><td class="pass-cell">Pass</td><td>主 Spine 清晰: HTTP Request -> Flask Route -> Model Thread -> SSE Stream -> Frontend。次 Spine: Judge 评判流（并行线程）。</td></tr>
+  <tr><td>2</td><td>所有权边界保持</td><td class="fail-cell">Fail</td><td>app.py 同时拥有路由、模型调用、考官逻辑、文件解析、知识管理、数据导出 6 个不相关的关注点，所有权极度混乱。</td></tr>
+  <tr><td>3</td><td>离线关注点清晰度</td><td class="fail-cell">Fail</td><td>文件解析（PDF/Excel/SQLite/CSV/HTML）、考官 API 调用、知识管理全部内联在 app.py 中，应为独立的离线关注点。</td></tr>
+  <tr><td>4</td><td>现有能力复用检查</td><td class="pass-cell">Pass</td><td>OpenAI 兼容 API 复用同一 _stream_openai_compat，LM Studio 复用此模式。</td></tr>
+  <tr><td>5</td><td>可复用自有结构检查</td><td class="fail-cell">Fail</td><td>_call_anthropic_api / _call_openai_api / _call_deepseek_api 三个函数结构几乎相同（构建 messages, 发送 HTTP, 解析响应），应提取为通用调用器。</td></tr>
+  <tr><td>6</td><td>共享结构紧凑性</td><td class="pass-cell">Pass</td><td>MODELS 注册表紧凑，JUDGE_CONFIG 结构合理。</td></tr>
+  <tr><td>7</td><td>重复协调所有权检查</td><td class="fail-cell">Fail</td><td>auto_test.py 和 full_eval.py 各自独立实现了 run_model() 和评判逻辑，应共享同一评测引擎。</td></tr>
+  <tr><td>8</td><td>空间接层检查</td><td class="pass-cell">Pass</td><td>无空间接层，所有路由直接处理业务。</td></tr>
+  <tr><td>9</td><td>关注点分离与文件职责</td><td class="fail-cell">Fail</td><td>app.py 承担 6+ 个职责（路由/模型/考官/解析/知识/导出），test_full.html 混合 CSS+HTML+JS。</td></tr>
+  <tr><td>10</td><td>所有权驱动的依赖检查</td><td class="pass-cell">Pass</td><td>依赖方向单向：前端->后端->模型服务，无循环依赖。</td></tr>
+  <tr><td>11</td><td>权威边界规则检查</td><td class="pass-cell">Pass</td><td>前端只通过 HTTP API 与后端交互，不直接访问内部机制。</td></tr>
+  <tr><td>12</td><td>文件放置检查</td><td class="fail-cell">Fail</td><td>所有 Python 文件堆在根目录，无子目录组织。pcm_processor.js 是死代码但仍留在项目中。</td></tr>
+  <tr><td>13</td><td>扁平与过度拆分判断</td><td class="fail-cell">Fail</td><td>过于扁平：11 个 .py 文件全在根目录，缺少 routes/、judges/、parsers/ 等子目录。</td></tr>
+  <tr><td>14</td><td>接口/API 边界清晰度</td><td class="pass-cell">Pass</td><td>18 个 API 端点职责明确，RESTful 风格一致。</td></tr>
+  <tr><td>15</td><td>命名质量</td><td class="pass-cell">Pass</td><td>函数命名清晰（_call_claude_cli_judge, _stream_ollama, upload_knowledge），一目了然。</td></tr>
+  <tr><td>16</td><td>变更范围内代码重复</td><td class="fail-cell">Fail</td><td>三个 HTTP API 考官函数（Anthropic/OpenAI/DeepSeek）结构高度重复，仅 URL/header/解析略有不同。</td></tr>
+  <tr><td>17</td><td>补丁叠补丁复杂度</td><td class="pass-cell">Pass</td><td>代码风格统一，无明显的补丁叠加痕迹。</td></tr>
+  <tr><td>18</td><td>死代码清理</td><td class="fail-cell">Fail</td><td>pcm_processor.js（ASR 已移除但文件未删）、LEVEL_DESC/MODE_PROMPTS 引用残留可能存在于评测脚本中。</td></tr>
+  <tr><td>19</td><td>测试质量</td><td class="pass-cell">Pass</td><td>test_chat.py 有关键词命中验证，test_judge.py 有双考官结果校验。</td></tr>
+  <tr><td>20</td><td>测试可维护性</td><td class="fail-cell">Fail</td><td>无测试框架（pytest/unittest），测试脚本是独立 Python 文件，无法集成 CI/CD。</td></tr>
+  <tr><td>21</td><td>验证证据充分性</td><td class="pass-cell">Pass</td><td>多轮对话 6/6 记忆测试、双考官并行评测均有实际验证结果。</td></tr>
+  <tr><td>22</td><td>无向后兼容 / 无遗留保留</td><td class="pass-cell">Pass</td><td>ASR/TTS 已干净移除，金句模式已清理，无兼容性包装。</td></tr>
+</table>
+
+<!-- 评分卡 -->
+<h2>04 / 优先级评分卡</h2>
+<table>
+  <tr><th>优先级</th><th>类别</th><th>评分</th><th>理由</th><th>弱点</th><th>改进建议</th></tr>
+  <tr>
+    <td>1</td><td>数据流 Spine 清单与清晰度</td>
+    <td><span class="score high">9.0</span></td>
+    <td>主 Spine（HTTP->Route->Thread->SSE->Frontend）清晰可追踪。Judge 并行 Spine 设计合理。</td>
+    <td>LM Studio 发现的 Spine 未显式文档化</td>
+    <td>在 README 中补充架构图</td>
+  </tr>
+  <tr>
+    <td>2</td><td>所有权清晰度与边界封装</td>
+    <td><span class="score low">4.5</span></td>
+    <td>app.py 同时拥有路由层、模型调用层、考官评判层、文件解析层、知识管理层、数据导出层，6 个不相关的所有权混在一个 1065 行文件中。</td>
+    <td>单文件巨石，所有权完全未分离</td>
+    <td>拆分为 routes.py, models.py, judges.py, parsers.py, knowledge.py</td>
+  </tr>
+  <tr>
+    <td>3</td><td>API / 接口清晰度</td>
+    <td><span class="score high">9.0</span></td>
+    <td>18 个端点职责明确，RESTful 风格，每个端点一个主题。Judge 配置/评判/规则三个端点分工清晰。</td>
+    <td>无</td>
+    <td>-</td>
+  </tr>
+  <tr>
+    <td>4</td><td>关注点分离与文件放置</td>
+    <td><span class="score low">3.5</span></td>
+    <td>11 个 .py 文件全在根目录，app.py 包含 37 个函数覆盖 6 个领域。test_full.html 2000 行混合 CSS+HTML+JS。pcm_processor.js 是死代码。</td>
+    <td>零目录结构，零模块化</td>
+    <td>建立 src/ 目录，按关注点拆分子目录</td>
+  </tr>
+  <tr>
+    <td>5</td><td>共享结构 / 可复用结构</td>
+    <td><span class="score mid">6.5</span></td>
+    <td>MODELS 注册表和 _stream_openai_compat 复用设计好。但三个 API 考官函数高度重复未提取。auto_test 和 full_eval 各自重复实现 run_model。</td>
+    <td>考官 API 调用重复、评测脚本重复</td>
+    <td>提取通用 HTTP LLM 调用器 + 共享评测引擎</td>
+  </tr>
+  <tr>
+    <td>6</td><td>命名质量</td>
+    <td><span class="score high">9.0</span></td>
+    <td>函数、变量、API 端点命名一致且自解释。loaded_knowledge、JUDGE_CONFIG、_call_judge_one 等命名清晰。</td>
+    <td>无</td>
+    <td>-</td>
+  </tr>
+  <tr>
+    <td>7</td><td>验证强度</td>
+    <td><span class="score low">5.0</span></td>
+    <td>有 test_chat.py 和 test_judge.py 但是裸 Python 脚本，无 pytest/unittest 框架，无法自动化运行，无覆盖率统计。</td>
+    <td>无测试框架、无 CI 集成、无边界情况测试</td>
+    <td>引入 pytest + 用 fixture 管理服务启停</td>
+  </tr>
+  <tr>
+    <td>8</td><td>边界情况运行时正确性</td>
+    <td><span class="score mid">7.0</span></td>
+    <td>全局可变状态（loaded_knowledge, JUDGE_CONFIG）在多线程环境下无锁保护，并发请求可能读到不一致状态。文件上传无大小限制。</td>
+    <td>线程安全、上传文件大小无限制</td>
+    <td>加线程锁或用 Flask-应用配置；限制上传文件大小</td>
+  </tr>
+  <tr>
+    <td>9</td><td>禁止向后兼容 / 禁止遗留保留</td>
+    <td><span class="score high">9.5</span></td>
+    <td>ASR/TTS 干净移除、金句模式已清理、quote 引用已清除。judge_config POST 兼容旧 model 字段是合理的渐进式迁移。</td>
+    <td>无</td>
+    <td>-</td>
+  </tr>
+  <tr>
+    <td>10</td><td>清理完整性</td>
+    <td><span class="score mid">7.0</span></td>
+    <td>pcm_processor.js 是死代码未删除。requirements.txt 未创建。.gitignore 未排除 uploads/。</td>
+    <td>死文件残留、缺少依赖声明</td>
+    <td>删除 pcm_processor.js，创建 requirements.txt</td>
+  </tr>
+</table>
+<p><strong>总分: 69.0 / 100 (平均 6.9)</strong> — 3 个类别低于 9.0 门槛，审查 <span class="verdict fail">FAIL</span></p>
+
+<!-- 发现列表 -->
+<h2>05 / 具体发现</h2>
+
+<div class="finding blocker">
+  <div class="finding-header"><span class="finding-tag blocker">BLOCKER</span>[CR-001] File: app.py | Type: FileSize / SoC</div>
+  <div class="finding-body">
+    app.py 包含 1065 有效行、37 个函数、18 个路由，覆盖 6 个不相关关注点（路由/模型调用/考官系统/文件解析/知识管理/数据导出）。<br>
+    <strong>Required:</strong> 拆分为至少 5 个文件：routes.py（Flask 路由），models.py（模型注册与流式调用），judges.py（考官调用与配置），parsers.py（文件解析器），knowledge.py（知识管理）。
+  </div>
+</div>
+
+<div class="finding blocker">
+  <div class="finding-header"><span class="finding-tag blocker">BLOCKER</span>[CR-002] File: test_full.html | Type: FileSize / SoC</div>
+  <div class="finding-body">
+    test_full.html 包含 1956 有效行，混合 CSS（~750行）+ HTML（~350行）+ JavaScript（~850行）于单文件。<br>
+    <strong>Required:</strong> 拆分为 index.html + style.css + app.js 三个文件。
+  </div>
+</div>
+
+<div class="finding major">
+  <div class="finding-header"><span class="finding-tag major">MAJOR</span>[CR-003] File: app.py | Type: Duplication</div>
+  <div class="finding-body">
+    _call_anthropic_api、_call_openai_api、_call_deepseek_api 三个函数结构高度重复（构建 messages -> 发 HTTP POST -> 解析 JSON 响应），仅 URL/header/响应路径不同。<br>
+    <strong>Required:</strong> 提取为 _call_openai_compatible_api(url, api_key, model, ...) 通用函数。
+  </div>
+</div>
+
+<div class="finding major">
+  <div class="finding-header"><span class="finding-tag major">MAJOR</span>[CR-004] Files: auto_test.py, full_eval.py | Type: Duplication</div>
+  <div class="finding-body">
+    两个文件各自独立实现 run_model()（调用 /generate 接口），逻辑完全相同。call_claude_cli() 也在多文件重复。<br>
+    <strong>Required:</strong> 提取共享评测引擎模块 eval_engine.py。
+  </div>
+</div>
+
+<div class="finding major">
+  <div class="finding-header"><span class="finding-tag major">MAJOR</span>[CR-005] File: app.py | Type: Ownership</div>
+  <div class="finding-body">
+    loaded_knowledge 和 JUDGE_CONFIG 是全局可变字典，在多线程环境下（Flask threaded=True + threading.Thread 考官并行调用）无同步保护。<br>
+    <strong>Required:</strong> 使用 threading.Lock 保护，或改为 Flask app.config / g 对象。
+  </div>
+</div>
+
+<div class="finding major">
+  <div class="finding-header"><span class="finding-tag major">MAJOR</span>[CR-006] Project | Type: ValidationGap</div>
+  <div class="finding-body">
+    测试脚本（test_chat.py, test_judge.py）是裸 Python 脚本，无 pytest/unittest 框架，无法被 CI 自动发现和运行。无依赖声明文件（requirements.txt）。<br>
+    <strong>Required:</strong> 迁移到 pytest 框架，创建 requirements.txt。
+  </div>
+</div>
+
+<div class="finding major">
+  <div class="finding-header"><span class="finding-tag major">MAJOR</span>[CR-007] File: app.py:1082 | Type: Ownership</div>
+  <div class="finding-body">
+    upload_knowledge 无文件大小限制，用户可上传任意大小文件导致内存溢出。SQLite 提取函数直接执行用户上传的 .db 文件中的 SQL，存在潜在安全风险。<br>
+    <strong>Required:</strong> 添加 MAX_CONTENT_LENGTH 限制（如 50MB）。SQLite 解析添加只读模式 + 超时。
+  </div>
+</div>
+
+<div class="finding major">
+  <div class="finding-header"><span class="finding-tag major">MAJOR</span>[CR-008] File: pcm_processor.js | Type: Cleanup</div>
+  <div class="finding-body">
+    ASR 功能已在 commit 3b2105e 移除，但 pcm_processor.js 文件仍保留在项目中。Dockerfile 中已不再 COPY 此文件，但源码目录中是死代码。<br>
+    <strong>Required:</strong> 删除 pcm_processor.js。
+  </div>
+</div>
+
+<!-- 暗色总结区 -->
+<div class="dark-section">
+  <h2 style="margin-top:0;">06 / 门控决策</h2>
+  <span class="verdict fail">FAIL — Design Impact</span>
+  <p style="margin-top:16px;">
+    <strong>核心问题：</strong>app.py 单文件巨石（1065 行 / 37 函数 / 6 个关注点域），是项目最大的结构风险。
+    所有权边界评分 4.5、关注点分离评分 3.5，远低于 9.0 通过线。
+  </p>
+  <h3 style="color:var(--warm-light);margin-top:24px;">修复路径（按优先级）</h3>
+  <p>1. <strong>拆分 app.py</strong> → routes.py + models.py + judges.py + parsers.py + knowledge.py（预计 200-250 行/文件）</p>
+  <p>2. <strong>拆分 test_full.html</strong> → index.html + style.css + app.js</p>
+  <p>3. <strong>提取重复代码</strong> → 通用 HTTP LLM 调用器 + 共享评测引擎</p>
+  <p>4. <strong>补充基础设施</strong> → requirements.txt + pytest 框架 + 上传大小限制 + 线程锁</p>
+  <p>5. <strong>清理死代码</strong> → 删除 pcm_processor.js + .gitignore 补充 uploads/</p>
+</div>
+
+<!-- 亮点 -->
+<h2>07 / 亮点</h2>
+<ul class="highlight-list">
+  <li><strong>跨平台兼容设计</strong> — platform.system() 自动检测 Windows/macOS/Linux，CLI 命令无缝切换</li>
+  <li><strong>零成本 OAuth 考官</strong> — Claude CLI + Codex CLI 双考官并行评测，无需 API Key，实测 22-30s 完成</li>
+  <li><strong>LM Studio 自动发现</strong> — 动态扫描 localhost:1234 的模型列表，无需手动配置</li>
+  <li><strong>服务 URL 环境变量化</strong> — 所有外部服务地址支持环境变量覆盖，Docker 部署友好</li>
+  <li><strong>多格式知识导入</strong> — 支持 md/txt/html/pdf/json/csv/xlsx/db 八种格式，自动提取文本注入 prompt</li>
+  <li><strong>API 端点设计</strong> — 18 个端点职责清晰、命名一致，RESTful 风格统一</li>
+  <li><strong>ASR/TTS 干净移除</strong> — 前后端、Docker 配置同步清理，无遗留代码</li>
+</ul>
+
+<p style="text-align:center;color:var(--gray-300);font-size:0.72rem;margin-top:60px;letter-spacing:0.15em;">
+  GENERATED BY SWE TECHNICAL REVIEW / CLAUDE OPUS 4.6
+</p>
+
+</body>
+</html>
