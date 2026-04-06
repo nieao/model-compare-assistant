@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>模型对比助手</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- 导航栏 -->
+<nav class="nav">
+  <div class="nav-inner">
+    <div class="status-dots">
+      <div class="status-dot-label"><div class="status-dot" id="dotOllama" title="Ollama"></div></div>
+      <div class="status-dot-label"><div class="status-dot" id="dotLMStudio" title="LM Studio"></div></div>
+    </div>
+    <div class="nav-controls">
+
+      <div class="level-group">
+        <span class="level-label">T</span>
+        <input type="range" class="level-slider temp-slider" id="tempSlider" min="0" max="20" value="7" step="1">
+        <span class="level-value" id="tempValue">0.7</span>
+      </div>
+
+      <div class="model-picker" id="modelPicker">
+        <button class="model-picker-toggle" id="modelPickerToggle">
+          <span class="tag-a" id="tagA">-</span>
+          <span style="color:var(--gray-300);font-size:0.62rem">vs</span>
+          <span class="tag-b" id="tagB">-</span>
+          <span class="arrow">&#9660;</span>
+        </button>
+        <div class="model-dropdown" id="modelDropdown"></div>
+      </div>
+
+      <button class="btn-send" id="btnSend">发送</button>
+      <button class="btn-settings" id="btnSettings" title="设置">&#9881;</button>
+      <button class="btn-history" id="btnHistory">历史</button>
+      <button class="btn-history" id="btnExport" title="导出历史数据">导出</button>
+      <label class="btn-history" id="btnUpload" title="上传知识文件" style="cursor:pointer;">
+        上传
+        <input type="file" id="fileUpload" accept=".md,.txt,.html,.htm,.pdf,.json,.csv,.xlsx,.xls,.db,.sqlite" style="display:none;">
+      </label>
+      <span id="knowledgeStatus" style="font-size:0.68rem;color:var(--warm);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+    </div>
+  </div>
+</nav>
+
+<!-- 主内容 -->
+<div class="main">
+  <!-- 标签页切换 -->
+  <div class="page-tabs">
+    <button class="page-tab active" data-page="arena">单次对比</button>
+    <button class="page-tab" data-page="chat">多轮对话</button>
+  </div>
+
+  <!-- 页面1：对比模式 -->
+  <div class="page-content active" id="pageArena">
+
+  <!-- 欢迎界面 -->
+  <div class="welcome" id="welcome">
+    <div class="tag">01 / ARENA</div>
+    <h1 style="font-family:var(--font-serif);font-size:2.4rem;font-weight:400;letter-spacing:0.04em;margin-bottom:16px;">模型对比助手</h1>
+    <p>
+      选择模型，输入问题，开始对比<br>
+      支持 Ollama / LM Studio / Claude / GPT / Gemini<br>
+      可上传知识文件作为参考资料
+    </p>
+    <div style="margin-top:24px;">
+      <input type="text" class="input-topic" id="inputTopic" placeholder="输入问题..." style="width:100%;max-width:560px;padding:14px 20px;font-size:1rem;">
+    </div>
+  </div>
+
+  <!-- 对比面板 -->
+  <div class="compare-grid" id="compareGrid">
+    <!-- 模型 A 面板 -->
+    <div class="model-panel panel-a" id="panelA">
+      <div class="panel-header">
+        <div class="panel-dot"></div>
+        <div class="panel-model-name" id="panelAName">Gemma 4</div>
+        <div class="panel-status" id="panelAStatus">就绪</div>
+      </div>
+      <div class="panel-content" id="panelAContent">
+        <div class="panel-placeholder">等待输入...</div>
+      </div>
+      <div class="panel-metrics" id="panelAMetrics">
+        <div class="metric">用时 <strong id="metricATime">-</strong></div>
+        <div class="metric">字数 <strong id="metricAChars">-</strong></div>
+        <div class="metric">速度 <strong id="metricASpeed">-</strong></div>
+      </div>
+      <div class="panel-rating" id="panelARating">
+        <div class="rating-dim">
+          <span class="rating-dim-label">清晰度</span>
+          <div class="stars" data-panel="a" data-dim="clarity">
+            <span class="star" data-val="1">&#9733;</span>
+            <span class="star" data-val="2">&#9733;</span>
+            <span class="star" data-val="3">&#9733;</span>
+            <span class="star" data-val="4">&#9733;</span>
+            <span class="star" data-val="5">&#9733;</span>
+          </div>
+        </div>
+        <div class="rating-dim">
+          <span class="rating-dim-label">准确性</span>
+          <div class="stars" data-panel="a" data-dim="accuracy">
+            <span class="star" data-val="1">&#9733;</span>
+            <span class="star" data-val="2">&#9733;</span>
+            <span class="star" data-val="3">&#9733;</span>
+            <span class="star" data-val="4">&#9733;</span>
+            <span class="star" data-val="5">&#9733;</span>
+          </div>
+        </div>
+        <div class="rating-dim">
+          <span class="rating-dim-label">趣味性</span>
+          <div class="stars" data-panel="a" data-dim="engagement">
+            <span class="star" data-val="1">&#9733;</span>
+            <span class="star" data-val="2">&#9733;</span>
+            <span class="star" data-val="3">&#9733;</span>
+            <span class="star" data-val="4">&#9733;</span>
+            <span class="star" data-val="5">&#9733;</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 模型 B 面板 -->
+    <div class="model-panel panel-b" id="panelB">
+      <div class="panel-header">
+        <div class="panel-dot"></div>
+        <div class="panel-model-name" id="panelBName">Qwen 3.5</div>
+        <div class="panel-status" id="panelBStatus">就绪</div>
+      </div>
+      <div class="panel-content" id="panelBContent">
+        <div class="panel-placeholder">等待输入...</div>
+      </div>
+      <div class="panel-metrics" id="panelBMetrics">
+        <div class="metric">用时 <strong id="metricBTime">-</strong></div>
+        <div class="metric">字数 <strong id="metricBChars">-</strong></div>
+        <div class="metric">速度 <strong id="metricBSpeed">-</strong></div>
+      </div>
+      <div class="panel-rating" id="panelBRating">
+        <div class="rating-dim">
+          <span class="rating-dim-label">清晰度</span>
+          <div class="stars" data-panel="b" data-dim="clarity">
+            <span class="star" data-val="1">&#9733;</span>
+            <span class="star" data-val="2">&#9733;</span>
+            <span class="star" data-val="3">&#9733;</span>
+            <span class="star" data-val="4">&#9733;</span>
+            <span class="star" data-val="5">&#9733;</span>
+          </div>
+        </div>
+        <div class="rating-dim">
+          <span class="rating-dim-label">准确性</span>
+          <div class="stars" data-panel="b" data-dim="accuracy">
+            <span class="star" data-val="1">&#9733;</span>
+            <span class="star" data-val="2">&#9733;</span>
+            <span class="star" data-val="3">&#9733;</span>
+            <span class="star" data-val="4">&#9733;</span>
+            <span class="star" data-val="5">&#9733;</span>
+          </div>
+        </div>
+        <div class="rating-dim">
+          <span class="rating-dim-label">趣味性</span>
+          <div class="stars" data-panel="b" data-dim="engagement">
+            <span class="star" data-val="1">&#9733;</span>
+            <span class="star" data-val="2">&#9733;</span>
+            <span class="star" data-val="3">&#9733;</span>
+            <span class="star" data-val="4">&#9733;</span>
+            <span class="star" data-val="5">&#9733;</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 投票栏 -->
+  <div class="vote-bar" id="voteBar">
+    <button class="btn-vote vote-a" id="voteA"></button>
+    <button class="btn-vote" id="voteTie">平局</button>
+    <button class="btn-vote vote-b" id="voteB"></button>
+  </div>
+
+  </div><!-- /pageArena -->
+
+  <!-- 页面2：多轮对话 -->
+  <div class="page-content" id="pageChat">
+    <div class="chat-container" id="chatContainer">
+      <!-- 聊天面板 A -->
+      <div class="chat-panel panel-a" id="chatPanelA">
+        <div class="chat-panel-header">
+          <div class="panel-dot"></div>
+          <span class="chat-panel-name" id="chatNameA">-</span>
+          <button class="chat-panel-clear" onclick="clearChat('a')">清空</button>
+        </div>
+        <div class="chat-messages" id="chatMsgsA"></div>
+        <div class="chat-input-row">
+          <input class="chat-input" id="chatInputA" placeholder="输入消息...">
+          <button class="chat-send" id="chatSendA" onclick="sendChat('a')">发送</button>
+        </div>
+      </div>
+      <!-- 聊天面板 B -->
+      <div class="chat-panel panel-b" id="chatPanelB">
+        <div class="chat-panel-header">
+          <div class="panel-dot"></div>
+          <span class="chat-panel-name" id="chatNameB">-</span>
+          <button class="chat-panel-clear" onclick="clearChat('b')">清空</button>
+        </div>
+        <div class="chat-messages" id="chatMsgsB"></div>
+        <div class="chat-input-row">
+          <input class="chat-input" id="chatInputB" placeholder="输入消息...">
+          <button class="chat-send" id="chatSendB" onclick="sendChat('b')">发送</button>
+        </div>
+      </div>
+    </div>
+  </div><!-- /pageChat -->
+
+</div>
+
+<!-- 历史面板 -->
+<div class="history-overlay" id="historyOverlay"></div>
+<div class="history-drawer" id="historyDrawer">
+  <div class="history-header">
+    <h3>对比历史</h3>
+    <button class="history-close" id="historyClose">&times;</button>
+  </div>
+  <div class="history-stats" id="historyStats"></div>
+  <div class="history-list" id="historyList"></div>
+</div>
+
+<!-- 设置面板 -->
+<div class="settings-overlay" id="settingsOverlay"></div>
+<div class="settings-panel" id="settingsPanel">
+  <div class="settings-header">
+    <h3>模型设置</h3>
+    <button class="settings-close" id="settingsClose">&times;</button>
+  </div>
+  <div class="settings-body">
+    <div class="settings-section">
+      <div class="settings-section-title">生成模型 API KEYS</div>
+      <div class="settings-field">
+        <label>DashScope (Qwen3-Coder)</label>
+        <input type="password" id="keyDashscope" placeholder="sk-...">
+        <div class="hint">阿里百炼平台 API Key</div>
+        <div class="key-status" id="statusDashscope"></div>
+      </div>
+      <div class="settings-field">
+        <label>MiniMax (MiniMax 2.7)</label>
+        <input type="password" id="keyMinimax" placeholder="eyJ...">
+        <div class="hint">MiniMax 开放平台 API Key</div>
+        <div class="key-status" id="statusMinimax"></div>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-section-title">评测考官设置</div>
+      <div class="settings-field">
+        <label>考官模型（可多选）</label>
+        <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;">
+          <button class="mode-btn judge-model-btn active" data-judge="claude">Claude</button>
+          <button class="mode-btn judge-model-btn" data-judge="gpt">GPT</button>
+          <button class="mode-btn judge-model-btn" data-judge="gemini">Gemini</button>
+          <button class="mode-btn judge-model-btn" data-judge="deepseek">DeepSeek</button>
+        </div>
+        <div class="hint">多选可同时获得多个考官的评分（Claude/GPT 默认走 CLI OAuth 零成本）</div>
+      </div>
+      <div class="settings-field">
+        <label>考官温度</label>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
+          <input type="range" id="judgeTemp" min="0" max="20" value="3" step="1" style="flex:1;">
+          <span id="judgeTempValue" style="font-size:0.82rem;color:var(--gray-700);min-width:32px;">0.3</span>
+        </div>
+        <div class="hint">较低温度更稳定客观，较高温度评判更多样</div>
+      </div>
+      <div class="settings-field" id="fieldAnthropicKey">
+        <label>Anthropic API Key (Claude)</label>
+        <input type="password" id="keyAnthropic" placeholder="sk-ant-...">
+        <div class="hint">不填则默认使用 Claude CLI（OAuth 登录，零成本）</div>
+        <div class="key-status" id="statusAnthropic"></div>
+      </div>
+      <div class="settings-field" id="fieldOpenaiKey" style="display:none;">
+        <label>OpenAI API Key (GPT)</label>
+        <input type="password" id="keyOpenai" placeholder="sk-...">
+        <div class="hint">不填则默认使用 Codex CLI（OAuth 登录，零成本）</div>
+        <div class="key-status" id="statusOpenai"></div>
+      </div>
+      <div class="settings-field" id="fieldGeminiKey" style="display:none;">
+        <label>Google Gemini API Key</label>
+        <input type="password" id="keyGemini" placeholder="AIza...">
+        <div class="hint">Google AI Studio 获取</div>
+        <div class="key-status" id="statusGemini"></div>
+      </div>
+      <div class="settings-field" id="fieldDeepseekKey" style="display:none;">
+        <label>DeepSeek API Key</label>
+        <input type="password" id="keyDeepseek" placeholder="sk-...">
+        <div class="hint">platform.deepseek.com 获取</div>
+        <div class="key-status" id="statusDeepseek"></div>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-section-title">评分规则</div>
+      <div class="settings-field">
+        <label>上传自定义评分规则</label>
+        <label class="mode-btn" style="cursor:pointer;display:inline-block;margin-top:6px;">
+          选择文件
+          <input type="file" id="rulesUpload" accept=".md,.json,.txt" style="display:none;">
+        </label>
+        <span id="rulesStatus" style="font-size:0.72rem;color:var(--warm);margin-left:8px;"></span>
+        <button class="mode-btn" id="btnClearRules" style="margin-left:8px;font-size:0.68rem;display:none;" onclick="clearJudgeRules()">清除</button>
+        <div class="hint">上传 md/json/txt 格式的评分标准，考官将按此规则打分</div>
+      </div>
+    </div>
+
+    <button class="btn-save-settings" id="btnSaveSettings">保存</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

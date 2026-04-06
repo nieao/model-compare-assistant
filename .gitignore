@@ -5,3 +5,5 @@ node_modules/
 .plan/
 tmp_*.json
 .env
+uploads/
+app_original.py
