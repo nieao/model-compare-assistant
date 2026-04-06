@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>双模型教学对比助手</title>
+<title>模型对比助手</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
 <style>
 /* ===== 设计系统：建筑极简 ===== */
@@ -1084,32 +1084,14 @@ body::before {
 </head>
 <body>
 
-<!-- 难度描述浮窗 -->
-<div class="level-tooltip" id="levelTooltip"></div>
-
 <!-- 导航栏 -->
 <nav class="nav">
   <div class="nav-inner">
-    <div class="nav-title">对比助手</div>
     <div class="status-dots">
       <div class="status-dot-label"><div class="status-dot" id="dotOllama" title="Ollama"></div></div>
       <div class="status-dot-label"><div class="status-dot" id="dotLMStudio" title="LM Studio"></div></div>
     </div>
     <div class="nav-controls">
-      <input type="text" class="input-topic" id="inputTopic" placeholder="输入教学主题或问题...">
-
-      <div class="mode-group">
-        <button class="mode-btn active" data-mode="explain">解释</button>
-        <button class="mode-btn" data-mode="example">举例</button>
-        <button class="mode-btn" data-mode="quiz">测验</button>
-        <button class="mode-btn" data-mode="summary">总结</button>
-      </div>
-
-      <div class="level-group">
-        <span class="level-label">Lv</span>
-        <input type="range" class="level-slider" id="levelSlider" min="1" max="7" value="4">
-        <span class="level-value" id="levelValue">4</span>
-      </div>
 
       <div class="level-group">
         <span class="level-label">T</span>
@@ -1130,7 +1112,12 @@ body::before {
       <button class="btn-send" id="btnSend">发送</button>
       <button class="btn-settings" id="btnSettings" title="设置">&#9881;</button>
       <button class="btn-history" id="btnHistory">历史</button>
-      <button class="btn-history" id="btnImportDemo" title="导入预设测试数据">导入演示</button>
+      <button class="btn-history" id="btnExport" title="导出历史数据">导出</button>
+      <label class="btn-history" id="btnUpload" title="上传知识文件" style="cursor:pointer;">
+        上传
+        <input type="file" id="fileUpload" accept=".md,.txt,.html,.htm,.pdf,.json,.csv,.xlsx,.xls,.db,.sqlite" style="display:none;">
+      </label>
+      <span id="knowledgeStatus" style="font-size:0.68rem;color:var(--warm);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
     </div>
   </div>
 </nav>
@@ -1149,12 +1136,15 @@ body::before {
   <!-- 欢迎界面 -->
   <div class="welcome" id="welcome">
     <div class="tag">01 / ARENA</div>
-    <h2>多模型教学效果对比</h2>
+    <h1 style="font-family:var(--font-serif);font-size:2.4rem;font-weight:400;letter-spacing:0.04em;margin-bottom:16px;">模型对比助手</h1>
     <p>
-      选择两个模型进入对比模式，或选择一个模型单独使用<br>
-      支持 Gemma 4 / Qwen 3.5 27B / Claude Sonnet<br>
-      输入教学主题，选择模式和难度，开始对比
+      选择模型，输入问题，开始对比<br>
+      支持 Ollama / LM Studio / Claude / GPT / Gemini<br>
+      可上传知识文件作为参考资料
     </p>
+    <div style="margin-top:24px;">
+      <input type="text" class="input-topic" id="inputTopic" placeholder="输入问题..." style="width:100%;max-width:560px;padding:14px 20px;font-size:1rem;">
+    </div>
   </div>
 
   <!-- 对比面板 -->
@@ -1339,13 +1329,13 @@ body::before {
     <div class="settings-section">
       <div class="settings-section-title">评测考官设置</div>
       <div class="settings-field">
-        <label>考官模型</label>
+        <label>考官模型（可多选）</label>
         <div style="display:flex;gap:8px;margin-top:6px;">
           <button class="mode-btn judge-model-btn active" data-judge="claude">Claude</button>
           <button class="mode-btn judge-model-btn" data-judge="gpt">GPT</button>
           <button class="mode-btn judge-model-btn" data-judge="gemini">Gemini</button>
         </div>
-        <div class="hint">选择评测打分使用的模型</div>
+        <div class="hint">多选可同时获得多个考官的评分</div>
       </div>
       <div class="settings-field">
         <label>考官温度</label>
@@ -1384,8 +1374,6 @@ body::before {
 // ===== 状态 =====
 const API = '';
 
-let currentMode = 'explain';
-let currentLevel = 4;
 let currentTemp = 0.7;
 let selectedModels = ['gemma4', 'qwen'];  // 已选模型列表
 let isGenerating = false;
@@ -1393,17 +1381,6 @@ let currentComparisonId = null;
 let panelTexts = { a: '', b: '' };
 let ratings = { a: {}, b: {} };
 
-
-// 难度描述
-const LEVEL_DESC = {
-  1: "幼儿园（5-6岁）",
-  2: "小学低年级（7-9岁）",
-  3: "小学高年级（10-12岁）",
-  4: "初中生（13-15岁）",
-  5: "高中生（16-18岁）",
-  6: "大学生（18-22岁）",
-  7: "研究生/专业人士",
-};
 
 let MODEL_NAMES = {
   gemma4: 'Gemma 4',
@@ -1416,17 +1393,16 @@ let allModels = {}; // API 返回的完整模型信息
 document.addEventListener('DOMContentLoaded', async () => {
   checkHealth();
   await loadModels();
-  initModeButtons();
-  initLevelSlider();
+  initTempSlider();
   initModelSelector();
   initStarRating();
   initHistory();
   initSettings();
-  // 页面加载时自动同步已保存的 key
+  initFileUpload();
   syncKeysOnLoad();
 
   document.getElementById('btnSend').addEventListener('click', doGenerate);
-  document.getElementById('btnImportDemo').addEventListener('click', importDemoData);
+  document.getElementById('btnExport').addEventListener('click', exportData);
   document.getElementById('inputTopic').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doGenerate(); }
   });
@@ -1545,41 +1521,8 @@ async function checkHealth() {
   } catch { /* 静默 */ }
 }
 
-// ===== 模式切换 =====
-function initModeButtons() {
-  document.querySelectorAll('.mode-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      currentMode = btn.dataset.mode;
-    });
-  });
-}
-
-// ===== 难度滑块 =====
-function initLevelSlider() {
-  const slider = document.getElementById('levelSlider');
-  const value = document.getElementById('levelValue');
-  const tooltip = document.getElementById('levelTooltip');
-
-  slider.addEventListener('input', () => {
-    currentLevel = parseInt(slider.value);
-    value.textContent = currentLevel;
-  });
-
-  slider.addEventListener('mousemove', e => {
-    const lv = parseInt(slider.value);
-    tooltip.textContent = LEVEL_DESC[lv] || '';
-    tooltip.style.left = e.clientX + 12 + 'px';
-    tooltip.style.top = e.clientY - 40 + 'px';
-    tooltip.classList.add('show');
-  });
-
-  slider.addEventListener('mouseleave', () => {
-    tooltip.classList.remove('show');
-  });
-
-  // 温度滑块
+// ===== 温度滑块 =====
+function initTempSlider() {
   const tempSlider = document.getElementById('tempSlider');
   const tempValue = document.getElementById('tempValue');
   tempSlider.addEventListener('input', () => {
@@ -1635,9 +1578,9 @@ function loadSavedKeys() {
   updateKeyStatus('statusOpenai', keys.OPENAI_API_KEY);
   updateKeyStatus('statusGemini', keys.GEMINI_API_KEY);
 
-  // 恢复考官选择
-  const judgeModel = localStorage.getItem('judgeModel') || 'claude';
-  selectJudgeModel(judgeModel);
+  // 恢复考官选择（多选）
+  const judgeModels = JSON.parse(localStorage.getItem('judgeModels') || '["claude"]');
+  restoreJudgeSelection(judgeModels);
   const judgeTemp = localStorage.getItem('judgeTemp') || '3';
   document.getElementById('judgeTemp').value = judgeTemp;
   document.getElementById('judgeTempValue').textContent = (parseInt(judgeTemp) / 10).toFixed(1);
@@ -1664,10 +1607,10 @@ async function saveApiKeys() {
   };
   localStorage.setItem('apiKeys', JSON.stringify(keys));
 
-  // 考官配置
-  const judgeModel = document.querySelector('.judge-model-btn.active')?.dataset.judge || 'claude';
+  // 考官配置（多选）
+  const judgeModels = getSelectedJudges();
   const judgeTemp = parseInt(document.getElementById('judgeTemp').value) / 10;
-  localStorage.setItem('judgeModel', judgeModel);
+  localStorage.setItem('judgeModels', JSON.stringify(judgeModels));
   localStorage.setItem('judgeTemp', document.getElementById('judgeTemp').value);
 
   // 同步生成模型 Key 到后端
@@ -1685,7 +1628,7 @@ async function saveApiKeys() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: judgeModel,
+        models: judgeModels,
         temperature: judgeTemp,
         api_keys: {
           ANTHROPIC_API_KEY: keys.ANTHROPIC_API_KEY,
@@ -1703,22 +1646,46 @@ async function saveApiKeys() {
   document.getElementById('settingsPanel').classList.remove('open');
 }
 
-// ===== 考官模型切换 =====
-function selectJudgeModel(model) {
-  document.querySelectorAll('.judge-model-btn').forEach(b => b.classList.remove('active'));
+// ===== 考官模型切换（多选） =====
+function toggleJudgeModel(model) {
   const btn = document.querySelector(`.judge-model-btn[data-judge="${model}"]`);
-  if (btn) btn.classList.add('active');
+  if (!btn) return;
+  btn.classList.toggle('active');
 
-  // 显示对应 Key 输入
-  document.getElementById('fieldAnthropicKey').style.display = model === 'claude' ? '' : 'none';
-  document.getElementById('fieldOpenaiKey').style.display = model === 'gpt' ? '' : 'none';
-  document.getElementById('fieldGeminiKey').style.display = model === 'gemini' ? '' : 'none';
+  // 确保至少选一个
+  const selected = getSelectedJudges();
+  if (selected.length === 0) {
+    btn.classList.add('active');
+  }
+
+  // 根据选中状态显示对应 Key 输入
+  updateJudgeKeyFields();
+}
+
+function getSelectedJudges() {
+  return [...document.querySelectorAll('.judge-model-btn.active')].map(b => b.dataset.judge);
+}
+
+function updateJudgeKeyFields() {
+  const selected = getSelectedJudges();
+  document.getElementById('fieldAnthropicKey').style.display = selected.includes('claude') ? '' : 'none';
+  document.getElementById('fieldOpenaiKey').style.display = selected.includes('gpt') ? '' : 'none';
+  document.getElementById('fieldGeminiKey').style.display = selected.includes('gemini') ? '' : 'none';
+}
+
+function restoreJudgeSelection(models) {
+  document.querySelectorAll('.judge-model-btn').forEach(b => b.classList.remove('active'));
+  for (const m of models) {
+    const btn = document.querySelector(`.judge-model-btn[data-judge="${m}"]`);
+    if (btn) btn.classList.add('active');
+  }
+  updateJudgeKeyFields();
 }
 
 // 绑定考官按钮
 document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.judge-model-btn').forEach(btn => {
-    btn.addEventListener('click', () => selectJudgeModel(btn.dataset.judge));
+    btn.addEventListener('click', () => toggleJudgeModel(btn.dataset.judge));
   });
 
   // 考官温度滑块
@@ -1779,8 +1746,8 @@ async function doGenerate() {
   const body = {
     topic: question,
     question: question,
-    mode: currentMode,
-    level: currentLevel,
+    mode: 'explain',
+    level: 5,
     temperature: currentTemp,
   };
 
@@ -2175,14 +2142,14 @@ async function syncKeysOnLoad() {
   }
 
   // 同步考官配置
-  const judgeModel = localStorage.getItem('judgeModel') || 'claude';
+  const judgeModels = JSON.parse(localStorage.getItem('judgeModels') || '["claude"]');
   const judgeTemp = (parseInt(localStorage.getItem('judgeTemp') || '3')) / 10;
   try {
     await fetch(`${API}/judge_config`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: judgeModel,
+        models: judgeModels,
         temperature: judgeTemp,
         api_keys: {
           ANTHROPIC_API_KEY: keys.ANTHROPIC_API_KEY || '',
@@ -2194,25 +2161,35 @@ async function syncKeysOnLoad() {
   } catch { /* 静默 */ }
 }
 
-// ===== 导入预设测试数据 =====
-async function importDemoData() {
-  const btn = document.getElementById('btnImportDemo');
-  btn.disabled = true;
-  btn.textContent = '导入中...';
-  try {
-    const res = await fetch(`${API}/import_demo`, { method: 'POST' });
-    const data = await res.json();
-    if (data.ok) {
-      btn.textContent = `已导入 ${data.count} 条`;
-      setTimeout(() => { btn.textContent = '导入演示'; btn.disabled = false; }, 2000);
-    } else {
-      btn.textContent = '导入失败';
-      setTimeout(() => { btn.textContent = '导入演示'; btn.disabled = false; }, 2000);
+// ===== 批量导出数据 =====
+function exportData() {
+  window.open(`${API}/export_data`, '_blank');
+}
+
+// ===== 文件上传 =====
+function initFileUpload() {
+  const input = document.getElementById('fileUpload');
+  const status = document.getElementById('knowledgeStatus');
+  input.addEventListener('change', async () => {
+    if (!input.files.length) return;
+    const file = input.files[0];
+    const formData = new FormData();
+    formData.append('file', file);
+    status.textContent = '上传中...';
+    try {
+      const res = await fetch(`${API}/upload_knowledge`, { method: 'POST', body: formData });
+      const data = await res.json();
+      if (data.ok) {
+        status.textContent = `${data.filename} (${data.char_count}字)`;
+        status.title = data.preview;
+      } else {
+        status.textContent = data.error || '上传失败';
+      }
+    } catch {
+      status.textContent = '上传失败';
     }
-  } catch {
-    btn.textContent = '导入失败';
-    setTimeout(() => { btn.textContent = '导入演示'; btn.disabled = false; }, 2000);
-  }
+    input.value = '';
+  });
 }
 </script>
 </body>

@@ -34,9 +34,9 @@ HISTORY_DIR.mkdir(exist_ok=True)
 
 # ===== 评测考官配置 =====
 JUDGE_CONFIG = {
-    "model": "claude",  # claude / gpt / gemini
+    "models": ["claude"],  # 多选: ["claude", "gpt", "gemini"]
     "temperature": 0.3,
-    "api_keys": {},  # {"OPENAI_API_KEY": "...", "GEMINI_API_KEY": "...", "ANTHROPIC_API_KEY": "..."}
+    "api_keys": {},
 }
 
 # 模型注册表
@@ -91,42 +91,24 @@ def _discover_lmstudio_models():
     except Exception:
         return {}
 
-# 难度级别描述
-LEVEL_DESC = {
-    1: "幼儿园小朋友（5-6岁）：用最简单的词汇，短句子，生活中的比喻，像讲故事一样",
-    2: "小学低年级（7-9岁）：简单词汇，具体形象的例子，活泼有趣的语气",
-    3: "小学高年级（10-12岁）：可以用稍微复杂的概念，但要配合生动的类比",
-    4: "初中生（13-15岁）：可以引入抽象概念，但需要具体例子辅助理解",
-    5: "高中生（16-18岁）：可以使用学科术语，逻辑推理，适当的深度分析",
-    6: "大学生（18-22岁）：专业术语，学术视角，跨学科联系，批判性思维",
-    7: "研究生/专业人士：学术深度，前沿概念，方法论分析，行业洞察",
-}
-
-# 教学模式提示词
-MODE_PROMPTS = {
-    "explain": "根据提出的知识点，生成清晰易懂的解释。{level_desc}。100-200字。输出纯中文，禁止emoji、符号、markdown。",
-    "example": "根据知识点，生成贴近学生生活的具体范例或类比。{level_desc}。80-150字。输出纯中文，禁止emoji、符号、markdown。",
-    "quiz": "根据知识点，出一道随堂检测题（选择题或简答题），含答案。{level_desc}。80-120字。输出纯中文，禁止emoji、符号、markdown。",
-    "summary": "将知识点浓缩为简明扼要的总结。{level_desc}。50-100字。输出纯中文，禁止emoji、符号、markdown。",
-}
-
-
-def build_system_prompt(mode, level):
+def build_system_prompt(mode="explain", level=5):
     """构建系统提示词"""
-    lvl = LEVEL_DESC.get(level, LEVEL_DESC[4])
-    template = MODE_PROMPTS.get(mode, MODE_PROMPTS["explain"])
-    return f"你是教学辅助AI。目标受众：{lvl}。\n{template.format(level_desc=lvl)}"
+    return "你是一个知识丰富的AI助手。请根据用户的问题给出清晰、准确、有深度的回答。输出纯中文。"
 
 
 def build_user_prompt(topic, question, knowledge=""):
-    """构建用户提示词"""
+    """构建用户提示词，自动注入已上传的知识文件"""
     parts = []
     if topic:
         parts.append(f"【教学主题】：{topic}")
     if question:
         parts.append(f"【问题】：{question}")
-    if knowledge:
-        parts.append(f"【参考知识】：\n{knowledge[:2000]}")
+    # 合并前端传入知识 + 后端已加载的知识文件
+    all_knowledge = knowledge or ""
+    if loaded_knowledge.get("text"):
+        all_knowledge += f"\n\n[来源文件: {loaded_knowledge['filename']}]\n{loaded_knowledge['text']}"
+    if all_knowledge.strip():
+        parts.append(f"【参考知识】：\n{all_knowledge[:4000]}")
     return "\n".join(parts)
 
 
@@ -640,27 +622,28 @@ def history():
 @app.route("/judge_config", methods=["GET"])
 def get_judge_config():
     """获取考官配置"""
-    safe = {
-        "model": JUDGE_CONFIG["model"],
+    return jsonify({
+        "models": JUDGE_CONFIG["models"],
         "temperature": JUDGE_CONFIG["temperature"],
         "has_keys": {
-            "claude": bool(JUDGE_CONFIG["api_keys"].get("ANTHROPIC_API_KEY") or
-                          subprocess.run([CLAUDE_CMD, "--version"], capture_output=True, timeout=5).returncode == 0
-                          if JUDGE_CONFIG["model"] == "claude" else
-                          JUDGE_CONFIG["api_keys"].get("ANTHROPIC_API_KEY")),
+            "claude": True,  # CLI 始终可用
             "gpt": bool(JUDGE_CONFIG["api_keys"].get("OPENAI_API_KEY")),
             "gemini": bool(JUDGE_CONFIG["api_keys"].get("GEMINI_API_KEY")),
         },
-    }
-    return jsonify(safe)
+    })
 
 
 @app.route("/judge_config", methods=["POST"])
 def set_judge_config():
-    """设置考官配置"""
+    """设置考官配置（支持多选）"""
     data = request.json or {}
+    if "models" in data:
+        valid = [m for m in data["models"] if m in ("claude", "gpt", "gemini")]
+        if valid:
+            JUDGE_CONFIG["models"] = valid
+    # 兼容旧的单选 model 字段
     if "model" in data and data["model"] in ("claude", "gpt", "gemini"):
-        JUDGE_CONFIG["model"] = data["model"]
+        JUDGE_CONFIG["models"] = [data["model"]]
     if "temperature" in data:
         JUDGE_CONFIG["temperature"] = max(0.0, min(2.0, float(data["temperature"])))
     if "api_keys" in data:
@@ -668,37 +651,46 @@ def set_judge_config():
             if k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY") and v:
                 JUDGE_CONFIG["api_keys"][k] = v
     return jsonify({"ok": True, "config": {
-        "model": JUDGE_CONFIG["model"],
+        "models": JUDGE_CONFIG["models"],
         "temperature": JUDGE_CONFIG["temperature"],
     }})
 
 
-def _call_judge(system_prompt, user_prompt):
-    """统一调用评测考官（根据 JUDGE_CONFIG 选择模型）"""
-    model = JUDGE_CONFIG["model"]
+def _call_judge_one(model, system_prompt, user_prompt):
+    """调用单个考官模型"""
     temp = JUDGE_CONFIG["temperature"]
-
     if model == "claude":
-        # 优先用 CLI，有 API Key 则用 API
         api_key = JUDGE_CONFIG["api_keys"].get("ANTHROPIC_API_KEY", "")
         if api_key:
             return _call_anthropic_api(system_prompt, user_prompt, api_key, temp)
         else:
             return _call_claude_cli_judge(system_prompt, user_prompt)
-
     elif model == "gpt":
         api_key = JUDGE_CONFIG["api_keys"].get("OPENAI_API_KEY", "")
         if not api_key:
             return "[错误] 未配置 OpenAI API Key"
         return _call_openai_api(system_prompt, user_prompt, api_key, temp)
-
     elif model == "gemini":
         api_key = JUDGE_CONFIG["api_keys"].get("GEMINI_API_KEY", "")
         if not api_key:
             return "[错误] 未配置 Gemini API Key"
         return _call_gemini_api(system_prompt, user_prompt, api_key, temp)
-
     return "[错误] 未知考官模型"
+
+
+def _call_all_judges(system_prompt, user_prompt):
+    """并行调用所有已选考官，返回 {model: result_text}"""
+    results = {}
+    threads = []
+    def _run(m):
+        results[m] = _call_judge_one(m, system_prompt, user_prompt)
+    for m in JUDGE_CONFIG["models"]:
+        t = threading.Thread(target=_run, args=(m,))
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join(timeout=130)
+    return results
 
 
 def _call_claude_cli_judge(system_prompt, user_prompt):
@@ -821,126 +813,227 @@ def judge():
 只输出JSON：
 {{"a_quality":8,"a_relevance":7,"a_presentation":6,"b_quality":9,"b_relevance":8,"b_presentation":8,"winner":"{model_a_name}或{model_b_name}","reason":"一句话理由"}}"""
 
-    result = _call_judge(system_prompt, user_prompt)
+    all_results = _call_all_judges(system_prompt, user_prompt)
 
+    parsed_results = {}
+    for judge_model, raw_result in all_results.items():
+        try:
+            s = raw_result.index("{")
+            e = raw_result.rindex("}") + 1
+            parsed_results[judge_model] = json.loads(raw_result[s:e])
+        except (ValueError, json.JSONDecodeError):
+            parsed_results[judge_model] = {"raw": raw_result, "error": True}
+
+    return jsonify({
+        "ok": True,
+        "judges": parsed_results,
+        "judge_models": JUDGE_CONFIG["models"],
+    })
+
+
+# ===== 批量导出测试数据 =====
+
+@app.route("/export_data", methods=["GET"])
+def export_data():
+    """批量导出所有历史对比数据为 JSON"""
+    files = sorted(HISTORY_DIR.glob("*.json"), key=os.path.getmtime, reverse=True)
+    all_records = []
+    for f in files:
+        try:
+            record = json.loads(f.read_text(encoding="utf-8"))
+            all_records.append(record)
+        except Exception:
+            pass
+
+    export = {
+        "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "total": len(all_records),
+        "records": all_records,
+    }
+    return Response(
+        json.dumps(export, ensure_ascii=False, indent=2),
+        mimetype="application/json",
+        headers={"Content-Disposition": f"attachment; filename=export_{time.strftime('%Y%m%d_%H%M%S')}.json"}
+    )
+
+
+# ===== 知识文件上传 =====
+import html as html_mod
+import re
+
+UPLOAD_DIR = Path(__file__).parent / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
+
+# 当前加载的知识文本（内存缓存）
+loaded_knowledge = {"text": "", "filename": ""}
+
+
+def _extract_text_from_html(content):
+    """从 HTML 提取纯文本"""
+    text = re.sub(r'<script[^>]*>.*?</script>', '', content, flags=re.DOTALL)
+    text = re.sub(r'<style[^>]*>.*?</style>', '', text, flags=re.DOTALL)
+    text = re.sub(r'<[^>]+>', ' ', text)
+    text = html_mod.unescape(text)
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def _extract_text_from_pdf(filepath):
+    """从 PDF 提取文本（需要 PyPDF2 或 pdfplumber）"""
     try:
-        start = result.index("{")
-        end = result.rindex("}") + 1
-        parsed = json.loads(result[start:end])
-        return jsonify({"ok": True, "judge": parsed, "judge_model": JUDGE_CONFIG["model"]})
-    except (ValueError, json.JSONDecodeError):
-        return jsonify({"ok": False, "raw": result, "judge_model": JUDGE_CONFIG["model"]})
+        import pdfplumber
+        text_parts = []
+        with pdfplumber.open(filepath) as pdf:
+            for page in pdf.pages:
+                t = page.extract_text()
+                if t:
+                    text_parts.append(t)
+        return "\n".join(text_parts)
+    except ImportError:
+        try:
+            from PyPDF2 import PdfReader
+            reader = PdfReader(filepath)
+            return "\n".join(page.extract_text() or "" for page in reader.pages)
+        except ImportError:
+            return "[PDF 解析需要安装 pdfplumber 或 PyPDF2: pip install pdfplumber]"
 
 
-# ===== 预设测试数据 =====
-DEMO_DATA = [
-    {
-        "topic": "光合作用",
-        "question": "请解释光合作用的基本过程",
-        "mode": "explain",
-        "level": 3,
-        "results": {
-            "gemma4": {
-                "full_text": "光合作用就像植物在做饭。太阳光是火，叶子是锅，二氧化碳和水是食材。植物用叶子里的叶绿素捕捉阳光的能量，把空气中的二氧化碳和从根吸收的水变成葡萄糖，这就是植物的食物。同时还会释放出氧气，就是我们呼吸需要的空气。整个过程就像一个小工厂：进去的是阳光、二氧化碳、水，出来的是糖和氧气。",
-                "time_ms": 2800, "char_count": 130, "tokens_per_second": 46.4,
-            },
-            "qwen": {
-                "full_text": "光合作用是植物利用阳光制造食物的过程。叶子里有一种叫叶绿素的绿色物质，它能吸收太阳光。植物通过叶子上的小孔吸入二氧化碳，通过根部吸收水分。在阳光的帮助下，叶绿素把二氧化碳和水转化成葡萄糖和氧气。葡萄糖是植物生长的能量来源，氧气则释放到空气中。这就是为什么森林被称为地球的肺。",
-                "time_ms": 3200, "char_count": 135, "tokens_per_second": 42.2,
-            },
-        },
-    },
-    {
-        "topic": "相对论",
-        "question": "用通俗的语言解释爱因斯坦的相对论",
-        "mode": "explain",
-        "level": 5,
-        "results": {
-            "gemma4": {
-                "full_text": "相对论的核心思想是：时间和空间不是绝对不变的，它们会随着速度和引力而变化。狭义相对论告诉我们，当你移动得越快，时间就过得越慢，而且没有什么能超过光速。广义相对论进一步说明，质量会弯曲周围的时空，就像把一个重球放在弹性布上会产生凹陷。行星绕太阳转，其实是沿着弯曲时空中的最短路径运动。GPS卫星就需要考虑相对论效应来保证定位精度。",
-                "time_ms": 3500, "char_count": 162, "tokens_per_second": 46.3,
-            },
-            "qwen": {
-                "full_text": "爱因斯坦的相对论分两部分。狭义相对论说：光速是宇宙速度上限，无论你怎么运动，测到的光速都一样。由此推导出时间膨胀——高速运动的钟走得更慢，以及质能等价E=mc²。广义相对论则把引力解释为时空的弯曲：大质量天体会让周围的时空变形，物体沿弯曲时空运动就表现为引力效应。这个理论预测了黑洞、引力波等现象，都已被观测证实。",
-                "time_ms": 3800, "char_count": 158, "tokens_per_second": 41.6,
-            },
-        },
-    },
-    {
-        "topic": "机器学习中的过拟合",
-        "question": "用做蛋糕的比喻来解释过拟合",
-        "mode": "example",
-        "level": 4,
-        "results": {
-            "gemma4": {
-                "full_text": "想象你在学做蛋糕，练习时只用了3个配方。你把每个配方的每个细节都背得滚瓜烂熟，包括面粉品牌、烤箱温度的微小波动。但当你拿到第4个新配方时，却完全不会变通。这就是过拟合——模型把训练数据的噪声和偶然特征也当成了规律来学习，反而失去了泛化能力。好的学习应该是掌握做蛋糕的通用原理，而不是死记每个配方的细枝末节。",
-                "time_ms": 3100, "char_count": 150, "tokens_per_second": 48.4,
-            },
-            "qwen": {
-                "full_text": "过拟合就像一个只会做生日蛋糕的烘焙师。他记住了生日蛋糕的一切：三层、奶油花、蜡烛位置。但当客户要求做婚礼蛋糕时，他还是按生日蛋糕的样子做，因为他只记住了特定的模式，没学会烘焙的本质。在机器学习中，模型过度记忆了训练数据的具体模式，遇到新数据就表现很差。解决方法是增加训练数据的多样性，就像让烘焙师多学几种蛋糕一样。",
-                "time_ms": 3400, "char_count": 155, "tokens_per_second": 45.6,
-            },
-        },
-    },
-    {
-        "topic": "量子纠缠",
-        "question": "量子纠缠是什么，为什么爱因斯坦称之为鬼魅般的超距作用",
-        "mode": "explain",
-        "level": 6,
-        "results": {
-            "gemma4": {
-                "full_text": "量子纠缠是两个粒子之间的一种量子关联：当两个粒子处于纠缠态时，对其中一个粒子的测量会瞬间确定另一个粒子的状态，无论它们相距多远。爱因斯坦称之为'鬼魅般的超距作用'，因为这似乎违反了信息不能超光速传递的原则。但后来贝尔不等式的实验验证表明，量子纠缠是真实存在的。关键在于：纠缠并不能用来传递信息，它只是一种统计关联。量子纠缠是量子计算和量子通信的基础资源。",
-                "time_ms": 4200, "char_count": 180, "tokens_per_second": 42.9,
-            },
-            "qwen": {
-                "full_text": "量子纠缠描述的是两个量子系统之间的非经典关联。当两个粒子纠缠后，它们的量子态无法独立描述，只能作为整体来描述。测量一个粒子会立即'影响'另一个粒子的状态，这与距离无关。爱因斯坦在EPR论文中质疑这种现象，认为量子力学不完备。但1982年阿斯佩实验以及后续更严格的实验都证实了纠缠的真实性，违反贝尔不等式。需要强调的是，纠缠不能超光速通信，因为单次测量结果是随机的。",
-                "time_ms": 4500, "char_count": 185, "tokens_per_second": 41.1,
-            },
-        },
-    },
-    {
-        "topic": "区块链",
-        "question": "向完全没有编程背景的人解释区块链的核心思想",
-        "mode": "explain",
-        "level": 2,
-        "results": {
-            "gemma4": {
-                "full_text": "区块链就像一本大家一起记的账本。以前记账只有银行一个人管，如果银行搞错了或者作弊，大家都没办法。区块链让每个人都有一本一模一样的账本，每次有人转账，所有人的账本都会同时更新。而且写上去的字是用特殊的密码锁住的，谁也改不了。这样就没人能作弊了，因为你改了自己的账本，其他人的账本不一样，一对比就发现了。",
-                "time_ms": 2500, "char_count": 140, "tokens_per_second": 56.0,
-            },
-            "qwen": {
-                "full_text": "区块链就像一串用链子连起来的盒子。每个盒子里装着一些记录，比如谁给谁转了多少钱。每个新盒子都有前一个盒子的密码，所以你不能偷偷换掉中间的盒子。最厉害的是，这串盒子不是放在一个人家里，而是每个参与的人都有一份完整的复印件。要想作弊，你得同时改所有人的复印件，这基本不可能。所以大家可以安全地交易，不需要银行在中间帮忙。",
-                "time_ms": 2900, "char_count": 148, "tokens_per_second": 51.0,
-            },
-        },
-    },
-]
+def _extract_text_from_csv(filepath):
+    """从 CSV 提取文本"""
+    import csv
+    rows = []
+    with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+        reader = csv.reader(f)
+        for i, row in enumerate(reader):
+            rows.append(" | ".join(row))
+            if i > 500:
+                rows.append(f"... (共 {i}+ 行，已截断)")
+                break
+    return "\n".join(rows)
 
 
-@app.route("/import_demo", methods=["POST"])
-def import_demo():
-    """一键导入预设测试数据"""
-    imported = []
-    for item in DEMO_DATA:
-        cid = str(uuid.uuid4())[:8]
-        record = {
-            "id": cid,
-            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "topic": item["topic"],
-            "question": item["question"],
-            "mode": item["mode"],
-            "level": item["level"],
-            "model_a": list(item["results"].keys())[0] if item["results"] else "",
-            "model_b": list(item["results"].keys())[1] if len(item["results"]) > 1 else "",
-            "results": {k: {**v, "done": True} for k, v in item["results"].items()},
-            "demo": True,
-        }
-        (HISTORY_DIR / f"{cid}.json").write_text(
-            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        imported.append({"id": cid, "topic": item["topic"]})
+def _extract_text_from_excel(filepath):
+    """从 Excel 提取文本（需要 openpyxl）"""
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(filepath, read_only=True, data_only=True)
+        parts = []
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            parts.append(f"=== {sheet_name} ===")
+            for i, row in enumerate(ws.iter_rows(values_only=True)):
+                parts.append(" | ".join(str(c) if c is not None else "" for c in row))
+                if i > 500:
+                    parts.append("... (已截断)")
+                    break
+        wb.close()
+        return "\n".join(parts)
+    except ImportError:
+        return "[Excel 解析需要安装 openpyxl: pip install openpyxl]"
 
-    return jsonify({"ok": True, "count": len(imported), "items": imported})
+
+def _extract_text_from_sqlite(filepath):
+    """从 SQLite 数据库提取表结构和数据摘要"""
+    import sqlite3
+    try:
+        conn = sqlite3.connect(filepath)
+        cursor = conn.cursor()
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        tables = [row[0] for row in cursor.fetchall()]
+        parts = [f"数据库包含 {len(tables)} 张表: {', '.join(tables)}"]
+        for table in tables[:10]:
+            cursor.execute(f"SELECT COUNT(*) FROM [{table}]")
+            count = cursor.fetchone()[0]
+            cursor.execute(f"PRAGMA table_info([{table}])")
+            columns = [row[1] for row in cursor.fetchall()]
+            parts.append(f"\n=== {table} ({count} 行) ===")
+            parts.append(f"字段: {', '.join(columns)}")
+            cursor.execute(f"SELECT * FROM [{table}] LIMIT 20")
+            rows = cursor.fetchall()
+            for row in rows:
+                parts.append(" | ".join(str(c) if c is not None else "" for c in row))
+            if count > 20:
+                parts.append(f"... (仅显示前 20 行，共 {count} 行)")
+        conn.close()
+        return "\n".join(parts)
+    except Exception as e:
+        return f"[数据库解析错误] {e}"
+
+
+@app.route("/upload_knowledge", methods=["POST"])
+def upload_knowledge():
+    """上传知识文件（md/txt/html/pdf/json），提取文本作为教学参考"""
+    if "file" not in request.files:
+        return jsonify({"error": "未选择文件"}), 400
+
+    f = request.files["file"]
+    if not f.filename:
+        return jsonify({"error": "文件名为空"}), 400
+
+    ext = Path(f.filename).suffix.lower()
+    allowed = {".md", ".txt", ".html", ".htm", ".pdf", ".json", ".csv", ".xlsx", ".xls", ".db", ".sqlite", ".sqlite3"}
+    if ext not in allowed:
+        return jsonify({"error": f"不支持的格式: {ext}，支持 md/txt/html/pdf/json/csv/xlsx/db"}), 400
+
+    # 保存文件
+    safe_name = f"{int(time.time())}_{f.filename}"
+    filepath = UPLOAD_DIR / safe_name
+    f.save(str(filepath))
+
+    # 提取文本
+    try:
+        if ext == ".pdf":
+            text = _extract_text_from_pdf(str(filepath))
+        elif ext in (".html", ".htm"):
+            raw = filepath.read_text(encoding="utf-8", errors="replace")
+            text = _extract_text_from_html(raw)
+        elif ext == ".json":
+            raw = filepath.read_text(encoding="utf-8", errors="replace")
+            data = json.loads(raw)
+            if isinstance(data, list):
+                text = "\n\n".join(json.dumps(item, ensure_ascii=False, indent=1) if isinstance(item, dict) else str(item) for item in data)
+            elif isinstance(data, dict):
+                text = json.dumps(data, ensure_ascii=False, indent=2)
+            else:
+                text = str(data)
+        elif ext == ".csv":
+            text = _extract_text_from_csv(str(filepath))
+        elif ext in (".xlsx", ".xls"):
+            text = _extract_text_from_excel(str(filepath))
+        elif ext in (".db", ".sqlite", ".sqlite3"):
+            text = _extract_text_from_sqlite(str(filepath))
+        else:
+            text = filepath.read_text(encoding="utf-8", errors="replace")
+    except Exception as e:
+        return jsonify({"error": f"文件解析失败: {e}"}), 500
+
+    # 缓存到内存
+    loaded_knowledge["text"] = text
+    loaded_knowledge["filename"] = f.filename
+
+    return jsonify({
+        "ok": True,
+        "filename": f.filename,
+        "char_count": len(text),
+        "preview": text[:300] + ("..." if len(text) > 300 else ""),
+    })
+
+
+@app.route("/knowledge", methods=["GET"])
+def get_knowledge():
+    """获取当前加载的知识文本"""
+    return jsonify({
+        "filename": loaded_knowledge["filename"],
+        "char_count": len(loaded_knowledge["text"]),
+        "text": loaded_knowledge["text"][:500],
+    })
+
+
+@app.route("/knowledge/clear", methods=["POST"])
+def clear_knowledge():
+    """清除已加载的知识"""
+    loaded_knowledge["text"] = ""
+    loaded_knowledge["filename"] = ""
+    return jsonify({"ok": True})
 
 
 @app.route("/health", methods=["GET"])
