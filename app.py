@@ -35,9 +35,11 @@ HISTORY_DIR.mkdir(exist_ok=True)
 
 # ===== 评测考官配置 =====
 JUDGE_CONFIG = {
-    "models": ["claude"],  # 多选: ["claude", "gpt", "gemini"]
+    "models": ["claude"],  # 多选: ["claude", "gpt", "gemini", "deepseek"]
     "temperature": 0.3,
     "api_keys": {},
+    "custom_rules": "",  # 自定义评分规则
+    "rules_filename": "",
 }
 
 # 模型注册表
@@ -627,10 +629,13 @@ def get_judge_config():
         "models": JUDGE_CONFIG["models"],
         "temperature": JUDGE_CONFIG["temperature"],
         "has_keys": {
-            "claude": True,  # CLI 始终可用
-            "gpt": bool(JUDGE_CONFIG["api_keys"].get("OPENAI_API_KEY")),
+            "claude": True,
+            "gpt": True,  # Codex CLI 始终可用
             "gemini": bool(JUDGE_CONFIG["api_keys"].get("GEMINI_API_KEY")),
+            "deepseek": bool(JUDGE_CONFIG["api_keys"].get("DEEPSEEK_API_KEY")),
         },
+        "custom_rules": bool(JUDGE_CONFIG["custom_rules"]),
+        "rules_filename": JUDGE_CONFIG["rules_filename"],
     })
 
 
@@ -639,17 +644,17 @@ def set_judge_config():
     """设置考官配置（支持多选）"""
     data = request.json or {}
     if "models" in data:
-        valid = [m for m in data["models"] if m in ("claude", "gpt", "gemini")]
+        valid = [m for m in data["models"] if m in ("claude", "gpt", "gemini", "deepseek")]
         if valid:
             JUDGE_CONFIG["models"] = valid
     # 兼容旧的单选 model 字段
-    if "model" in data and data["model"] in ("claude", "gpt", "gemini"):
+    if "model" in data and data["model"] in ("claude", "gpt", "gemini", "deepseek"):
         JUDGE_CONFIG["models"] = [data["model"]]
     if "temperature" in data:
         JUDGE_CONFIG["temperature"] = max(0.0, min(2.0, float(data["temperature"])))
     if "api_keys" in data:
         for k, v in data["api_keys"].items():
-            if k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY") and v:
+            if k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY") and v:
                 JUDGE_CONFIG["api_keys"][k] = v
     return jsonify({"ok": True, "config": {
         "models": JUDGE_CONFIG["models"],
@@ -678,6 +683,11 @@ def _call_judge_one(model, system_prompt, user_prompt):
         if not api_key:
             return "[错误] 未配置 Gemini API Key"
         return _call_gemini_api(system_prompt, user_prompt, api_key, temp)
+    elif model == "deepseek":
+        api_key = JUDGE_CONFIG["api_keys"].get("DEEPSEEK_API_KEY", "")
+        if not api_key:
+            return "[错误] 未配置 DeepSeek API Key"
+        return _call_deepseek_api(system_prompt, user_prompt, api_key, temp)
     return "[错误] 未知考官模型"
 
 
@@ -711,21 +721,31 @@ def _call_claude_cli_judge(system_prompt, user_prompt):
 
 
 def _call_codex_cli_judge(system_prompt, user_prompt):
-    """Codex CLI 考官（GPT，OAuth 登录模式）"""
-    full_prompt = ""
-    if system_prompt:
-        full_prompt += f"[系统指令]\n{system_prompt}\n\n"
-    full_prompt += f"[任务]\n{user_prompt}"
+    """Codex CLI 考官（GPT，OAuth 登录模式，通过 stdin 管道）"""
+    full_prompt = f"你是AI评测专家。{user_prompt}"
     try:
         proc = subprocess.run(
-            [CODEX_CMD, "-q", "--full-auto", full_prompt],
+            [CODEX_CMD, "exec", "--full-auto", "--skip-git-repo-check", "-"],
+            input=full_prompt.encode("utf-8"),
             capture_output=True, timeout=120,
             cwd=str(Path(__file__).parent),
         )
         output = proc.stdout.decode("utf-8", errors="replace").strip()
-        if not output:
-            output = proc.stderr.decode("utf-8", errors="replace").strip()
-        return output if output else "[Codex CLI 无输出]"
+        # Codex exec 输出格式：header... \ncodex\n<actual response>\ntokens used\n...
+        # 提取 codex 标记后的有效内容
+        lines = output.split("\n")
+        result_lines = []
+        in_result = False
+        for line in lines:
+            if line.strip() == "codex":
+                in_result = True
+                continue
+            if in_result and line.strip().startswith("tokens used"):
+                break
+            if in_result:
+                result_lines.append(line)
+        result = "\n".join(result_lines).strip()
+        return result if result else (output if output else "[Codex CLI 无输出]")
     except subprocess.TimeoutExpired:
         return "[Codex CLI 超时]"
     except Exception as e:
@@ -810,6 +830,78 @@ def _call_gemini_api(system_prompt, user_prompt, api_key, temperature):
         return f"[Gemini API 错误] {e}"
 
 
+def _call_deepseek_api(system_prompt, user_prompt, api_key, temperature):
+    """DeepSeek API 考官"""
+    url = "https://api.deepseek.com/chat/completions"
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({"role": "user", "content": user_prompt})
+    body = {
+        "model": "deepseek-chat",
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": 1024,
+    }
+    payload = json.dumps(body).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    try:
+        req = urllib.request.Request(url, data=payload, headers=headers)
+        resp = urllib.request.urlopen(req, timeout=120)
+        data = json.loads(resp.read().decode("utf-8"))
+        return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+    except Exception as e:
+        return f"[DeepSeek API 错误] {e}"
+
+
+# ===== 考官评分规则上传 =====
+
+@app.route("/upload_judge_rules", methods=["POST"])
+def upload_judge_rules():
+    """上传自定义评分规则（md/json）"""
+    if "file" not in request.files:
+        return jsonify({"error": "未选择文件"}), 400
+
+    f = request.files["file"]
+    ext = Path(f.filename).suffix.lower()
+    if ext not in (".md", ".json", ".txt"):
+        return jsonify({"error": f"仅支持 md/json/txt 格式"}), 400
+
+    content = f.read().decode("utf-8", errors="replace")
+
+    # JSON 格式提取规则文本
+    if ext == ".json":
+        try:
+            data = json.loads(content)
+            if isinstance(data, dict):
+                content = json.dumps(data, ensure_ascii=False, indent=2)
+            elif isinstance(data, list):
+                content = "\n".join(json.dumps(item, ensure_ascii=False) for item in data)
+        except json.JSONDecodeError:
+            pass
+
+    JUDGE_CONFIG["custom_rules"] = content
+    JUDGE_CONFIG["rules_filename"] = f.filename
+
+    return jsonify({
+        "ok": True,
+        "filename": f.filename,
+        "char_count": len(content),
+        "preview": content[:300],
+    })
+
+
+@app.route("/judge_rules/clear", methods=["POST"])
+def clear_judge_rules():
+    """清除自定义评分规则"""
+    JUDGE_CONFIG["custom_rules"] = ""
+    JUDGE_CONFIG["rules_filename"] = ""
+    return jsonify({"ok": True})
+
+
 @app.route("/judge", methods=["POST"])
 def judge():
     """用考官模型评判两个回答"""
@@ -822,6 +914,9 @@ def judge():
     model_b_name = data.get("model_b_name", "模型B")
 
     system_prompt = "你是专业的AI模型评测专家。比较两个模型的回答质量，给出客观评判。"
+    # 注入自定义评分规则
+    if JUDGE_CONFIG["custom_rules"]:
+        system_prompt += f"\n\n【自定义评分规则】\n{JUDGE_CONFIG['custom_rules'][:2000]}"
     user_prompt = f"""【题目】{topic} - {question}
 
 【{model_a_name} 的回答】：

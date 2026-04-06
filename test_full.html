@@ -1330,12 +1330,13 @@ body::before {
       <div class="settings-section-title">评测考官设置</div>
       <div class="settings-field">
         <label>考官模型（可多选）</label>
-        <div style="display:flex;gap:8px;margin-top:6px;">
+        <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;">
           <button class="mode-btn judge-model-btn active" data-judge="claude">Claude</button>
           <button class="mode-btn judge-model-btn" data-judge="gpt">GPT</button>
           <button class="mode-btn judge-model-btn" data-judge="gemini">Gemini</button>
+          <button class="mode-btn judge-model-btn" data-judge="deepseek">DeepSeek</button>
         </div>
-        <div class="hint">多选可同时获得多个考官的评分</div>
+        <div class="hint">多选可同时获得多个考官的评分（Claude/GPT 默认走 CLI OAuth 零成本）</div>
       </div>
       <div class="settings-field">
         <label>考官温度</label>
@@ -1360,9 +1361,28 @@ body::before {
       <div class="settings-field" id="fieldGeminiKey" style="display:none;">
         <label>Google Gemini API Key</label>
         <input type="password" id="keyGemini" placeholder="AIza...">
-        <div class="hint">Google AI Studio 获取，或使用下方 OAuth 登录</div>
+        <div class="hint">Google AI Studio 获取</div>
         <div class="key-status" id="statusGemini"></div>
-        <button class="mode-btn" id="btnGeminiOAuth" style="margin-top:8px;font-size:0.72rem;" title="通过 Google OAuth 授权（需要后端配置 OAuth Client ID）">Google OAuth 登录</button>
+      </div>
+      <div class="settings-field" id="fieldDeepseekKey" style="display:none;">
+        <label>DeepSeek API Key</label>
+        <input type="password" id="keyDeepseek" placeholder="sk-...">
+        <div class="hint">platform.deepseek.com 获取</div>
+        <div class="key-status" id="statusDeepseek"></div>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-section-title">评分规则</div>
+      <div class="settings-field">
+        <label>上传自定义评分规则</label>
+        <label class="mode-btn" style="cursor:pointer;display:inline-block;margin-top:6px;">
+          选择文件
+          <input type="file" id="rulesUpload" accept=".md,.json,.txt" style="display:none;">
+        </label>
+        <span id="rulesStatus" style="font-size:0.72rem;color:var(--warm);margin-left:8px;"></span>
+        <button class="mode-btn" id="btnClearRules" style="margin-left:8px;font-size:0.68rem;display:none;" onclick="clearJudgeRules()">清除</button>
+        <div class="hint">上传 md/json/txt 格式的评分标准，考官将按此规则打分</div>
       </div>
     </div>
 
@@ -1572,11 +1592,13 @@ function loadSavedKeys() {
   document.getElementById('keyAnthropic').value = keys.ANTHROPIC_API_KEY || '';
   document.getElementById('keyOpenai').value = keys.OPENAI_API_KEY || '';
   document.getElementById('keyGemini').value = keys.GEMINI_API_KEY || '';
+  document.getElementById('keyDeepseek').value = keys.DEEPSEEK_API_KEY || '';
   updateKeyStatus('statusDashscope', keys.DASHSCOPE_API_KEY);
   updateKeyStatus('statusMinimax', keys.MINIMAX_API_KEY);
   updateKeyStatus('statusAnthropic', keys.ANTHROPIC_API_KEY);
   updateKeyStatus('statusOpenai', keys.OPENAI_API_KEY);
   updateKeyStatus('statusGemini', keys.GEMINI_API_KEY);
+  updateKeyStatus('statusDeepseek', keys.DEEPSEEK_API_KEY);
 
   // 恢复考官选择（多选）
   const judgeModels = JSON.parse(localStorage.getItem('judgeModels') || '["claude"]');
@@ -1604,6 +1626,7 @@ async function saveApiKeys() {
     ANTHROPIC_API_KEY: document.getElementById('keyAnthropic').value.trim(),
     OPENAI_API_KEY: document.getElementById('keyOpenai').value.trim(),
     GEMINI_API_KEY: document.getElementById('keyGemini').value.trim(),
+    DEEPSEEK_API_KEY: document.getElementById('keyDeepseek').value.trim(),
   };
   localStorage.setItem('apiKeys', JSON.stringify(keys));
 
@@ -1671,6 +1694,7 @@ function updateJudgeKeyFields() {
   document.getElementById('fieldAnthropicKey').style.display = selected.includes('claude') ? '' : 'none';
   document.getElementById('fieldOpenaiKey').style.display = selected.includes('gpt') ? '' : 'none';
   document.getElementById('fieldGeminiKey').style.display = selected.includes('gemini') ? '' : 'none';
+  document.getElementById('fieldDeepseekKey').style.display = selected.includes('deepseek') ? '' : 'none';
 }
 
 function restoreJudgeSelection(models) {
@@ -1693,11 +1717,27 @@ document.addEventListener('DOMContentLoaded', () => {
   const jtv = document.getElementById('judgeTempValue');
   if (jt) jt.addEventListener('input', () => { jtv.textContent = (parseInt(jt.value) / 10).toFixed(1); });
 
-  // Google OAuth 按钮（提示）
-  const oauthBtn = document.getElementById('btnGeminiOAuth');
-  if (oauthBtn) {
-    oauthBtn.addEventListener('click', () => {
-      alert('Google OAuth 需要在 Google Cloud Console 配置 OAuth Client ID，并设置回调 URL。\\n\\n推荐方式：直接在 Google AI Studio (aistudio.google.com) 生成 API Key 填入上方输入框。');
+  // 评分规则上传
+  const rulesInput = document.getElementById('rulesUpload');
+  if (rulesInput) {
+    rulesInput.addEventListener('change', async () => {
+      if (!rulesInput.files.length) return;
+      const formData = new FormData();
+      formData.append('file', rulesInput.files[0]);
+      const status = document.getElementById('rulesStatus');
+      const clearBtn = document.getElementById('btnClearRules');
+      status.textContent = '上传中...';
+      try {
+        const res = await fetch(`${API}/upload_judge_rules`, { method: 'POST', body: formData });
+        const data = await res.json();
+        if (data.ok) {
+          status.textContent = `${data.filename} (${data.char_count}字)`;
+          clearBtn.style.display = 'inline-block';
+        } else {
+          status.textContent = data.error || '上传失败';
+        }
+      } catch { status.textContent = '上传失败'; }
+      rulesInput.value = '';
     });
   }
 });
@@ -2155,10 +2195,18 @@ async function syncKeysOnLoad() {
           ANTHROPIC_API_KEY: keys.ANTHROPIC_API_KEY || '',
           OPENAI_API_KEY: keys.OPENAI_API_KEY || '',
           GEMINI_API_KEY: keys.GEMINI_API_KEY || '',
+          DEEPSEEK_API_KEY: keys.DEEPSEEK_API_KEY || '',
         },
       }),
     });
   } catch { /* 静默 */ }
+}
+
+// ===== 清除评分规则 =====
+async function clearJudgeRules() {
+  await fetch(`${API}/judge_rules/clear`, { method: 'POST' });
+  document.getElementById('rulesStatus').textContent = '';
+  document.getElementById('btnClearRules').style.display = 'none';
 }
 
 // ===== 批量导出数据 =====
