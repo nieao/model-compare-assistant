@@ -1134,9 +1134,10 @@ body::before {
   <div class="nav-inner">
     <div class="nav-title">对比助手</div>
     <div class="status-dots">
-      <div class="status-dot-label"><div class="status-dot" id="dotOllama"></div></div>
-      <div class="status-dot-label"><div class="status-dot" id="dotASR"></div></div>
-      <div class="status-dot-label"><div class="status-dot" id="dotTTS"></div></div>
+      <div class="status-dot-label"><div class="status-dot" id="dotOllama" title="Ollama"></div></div>
+      <div class="status-dot-label"><div class="status-dot" id="dotLMStudio" title="LM Studio"></div></div>
+      <div class="status-dot-label"><div class="status-dot" id="dotASR" title="ASR"></div></div>
+      <div class="status-dot-label"><div class="status-dot" id="dotTTS" title="TTS"></div></div>
     </div>
     <div class="nav-controls">
       <input type="text" class="input-topic" id="inputTopic" placeholder="输入教学主题或问题...">
@@ -1596,6 +1597,7 @@ async function checkHealth() {
     const res = await fetch(`${API}/health`);
     const data = await res.json();
     document.getElementById('dotOllama').className = `status-dot ${data.ollama?.ok ? 'ok' : 'fail'}`;
+    document.getElementById('dotLMStudio').className = `status-dot ${data.lmstudio?.ok ? 'ok' : 'fail'}`;
     document.getElementById('dotASR').className = `status-dot ${data.asr?.ok ? 'ok' : 'fail'}`;
     document.getElementById('dotTTS').className = `status-dot ${data.tts?.ok ? 'ok' : 'fail'}`;
   } catch { /* 静默 */ }

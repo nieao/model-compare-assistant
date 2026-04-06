@@ -1,0 +1,43 @@
+version: "3.8"
+
+services:
+  app:
+    build: .
+    ports:
+      - "8100:8100"
+    volumes:
+      - ./history:/app/history
+      - ./reports:/app/reports
+    environment:
+      # Ollama (host machine)
+      - OLLAMA_URL=http://host.docker.internal:11434/api/chat
+      - OLLAMA_BASE=http://host.docker.internal:11434
+      # LM Studio (host machine)
+      - LMSTUDIO_URL=http://host.docker.internal:1234
+      # ASR / TTS (host machine)
+      - ASR_URL=http://host.docker.internal:8099
+      - TTS_URL=http://host.docker.internal:8097
+      # API Keys (optional, can also set via web UI)
+      # - DASHSCOPE_API_KEY=
+      # - MINIMAX_API_KEY=
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # Optional: run Ollama in Docker too
+  # ollama:
+  #   image: ollama/ollama
+  #   ports:
+  #     - "11434:11434"
+  #   volumes:
+  #     - ollama_data:/root/.ollama
+  #   deploy:
+  #     resources:
+  #       reservations:
+  #         devices:
+  #           - driver: nvidia
+  #             count: all
+  #             capabilities: [gpu]
+
+# volumes:
+#   ollama_data:

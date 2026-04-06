@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 """快速重评：只用 Claude CLI，严格 JSON 输出"""
 import json
+import platform
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+IS_WINDOWS = platform.system() == "Windows"
 REPORT_DIR = Path(__file__).parent / "reports"
-CLAUDE_CMD = "claude.cmd"
+CLAUDE_CMD = "claude.cmd" if IS_WINDOWS else "claude"
 
 
 def judge_one(question, resp_a, resp_b, model_a, model_b):

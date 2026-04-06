@@ -23,10 +23,12 @@ CORS(app)
 # ===== 跨平台命令检测 =====
 IS_WINDOWS = platform.system() == "Windows"
 
-# ===== 配置 =====
-OLLAMA_URL = "http://localhost:11434/api/chat"
-ASR_URL = "http://localhost:8099"
-TTS_URL = "http://localhost:8097"
+# ===== 配置（支持环境变量覆盖，便于 Docker / 远程部署） =====
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434/api/chat")
+OLLAMA_BASE = os.environ.get("OLLAMA_BASE", "http://localhost:11434")  # 用于 /api/tags 等
+ASR_URL = os.environ.get("ASR_URL", "http://localhost:8099")
+TTS_URL = os.environ.get("TTS_URL", "http://localhost:8097")
+LMSTUDIO_URL = os.environ.get("LMSTUDIO_URL", "http://localhost:1234")  # LM Studio 默认端口
 CLAUDE_CMD = "claude.cmd" if IS_WINDOWS else "claude"
 CLAUDE_MODEL = "sonnet"
 HISTORY_DIR = Path(__file__).parent / "history"
@@ -64,6 +66,32 @@ MODELS = {
         "extra_body": {},
     },
 }
+
+# LM Studio 动态模型（启动时检测）
+def _discover_lmstudio_models():
+    """发现 LM Studio 加载的模型"""
+    try:
+        req = urllib.request.Request(f"{LMSTUDIO_URL}/v1/models")
+        resp = urllib.request.urlopen(req, timeout=3)
+        data = json.loads(resp.read().decode("utf-8"))
+        models = {}
+        for m in data.get("data", []):
+            mid = m.get("id", "")
+            if not mid:
+                continue
+            key = "lms_" + mid.replace("/", "_").replace(":", "_").replace(".", "_").replace("-", "_")
+            models[key] = {
+                "name": f"LM Studio: {mid}",
+                "type": "openai_compat",
+                "model_id": mid,
+                "base_url": f"{LMSTUDIO_URL}/v1",
+                "api_key_env": "",  # LM Studio 不需要 Key
+                "extra_body": {},
+                "_lmstudio": True,
+            }
+        return models
+    except Exception:
+        return {}
 
 # 难度级别描述
 LEVEL_DESC = {
@@ -189,9 +217,10 @@ def _stream_claude(system_prompt, user_prompt, result_queue, model_key):
 # ===== OpenAI 兼容 API 流式调用 =====
 def _stream_openai_compat(model_info, system_prompt, user_prompt, result_queue, model_key, temperature=0.7):
     """通过 OpenAI 兼容 API 流式调用云模型（Qwen Coder / MiniMax 等）"""
-    api_key = os.environ.get(model_info.get("api_key_env", ""), "")
-    if not api_key:
-        result_queue.put((model_key, {"error": f"缺少 API Key: 请设置环境变量 {model_info.get('api_key_env', '')}", "done": True}))
+    api_key_env = model_info.get("api_key_env", "")
+    api_key = os.environ.get(api_key_env, "") if api_key_env else ""
+    if not api_key and api_key_env:
+        result_queue.put((model_key, {"error": f"缺少 API Key: 请设置环境变量 {api_key_env}", "done": True}))
         return
 
     base_url = model_info["base_url"].rstrip("/")
@@ -214,10 +243,9 @@ def _stream_openai_compat(model_info, system_prompt, user_prompt, result_queue, 
     body.update(extra)
 
     payload = json.dumps(body).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json; charset=utf-8",
-        "Authorization": f"Bearer {api_key}",
-    }
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
 
     start_time = time.time()
     full_text = ""
@@ -409,10 +437,9 @@ def chat():
         }
         body.update(model_info.get("extra_body", {}))
         payload = json.dumps(body).encode("utf-8")
-        headers_dict = {
-            "Content-Type": "application/json; charset=utf-8",
-            "Authorization": f"Bearer {api_key}",
-        }
+        headers_dict = {"Content-Type": "application/json; charset=utf-8"}
+        if api_key:
+            headers_dict["Authorization"] = f"Bearer {api_key}"
 
         def stream_compat():
             try:
@@ -930,7 +957,7 @@ def health():
 
     # 检查 Ollama
     try:
-        req = urllib.request.Request("http://localhost:11434/api/tags")
+        req = urllib.request.Request(f"{OLLAMA_BASE}/api/tags")
         resp = urllib.request.urlopen(req, timeout=5)
         tags = json.loads(resp.read().decode("utf-8"))
         available_models = [m["name"] for m in tags.get("models", [])]
@@ -954,6 +981,16 @@ def health():
     except Exception:
         status["tts"] = {"ok": False}
 
+    # 检查 LM Studio
+    try:
+        req = urllib.request.Request(f"{LMSTUDIO_URL}/v1/models")
+        resp = urllib.request.urlopen(req, timeout=3)
+        data = json.loads(resp.read().decode("utf-8"))
+        lms_models = [m["id"] for m in data.get("data", [])]
+        status["lmstudio"] = {"ok": True, "models": lms_models}
+    except Exception:
+        status["lmstudio"] = {"ok": False}
+
     return jsonify(status)
 
 
@@ -964,7 +1001,7 @@ def list_models():
 
     # 动态发现 Ollama 模型
     try:
-        req = urllib.request.Request("http://localhost:11434/api/tags")
+        req = urllib.request.Request(f"{OLLAMA_BASE}/api/tags")
         resp = urllib.request.urlopen(req, timeout=5)
         tags = json.loads(resp.read().decode("utf-8"))
         for m in tags.get("models", []):
@@ -977,6 +1014,12 @@ def list_models():
                 result[key] = {"name": name, "type": "ollama", "model_id": name}
     except Exception:
         pass
+
+    # 动态发现 LM Studio 模型
+    lms_models = _discover_lmstudio_models()
+    for k, v in lms_models.items():
+        if k not in result:
+            result[k] = v
 
     # Claude 始终可用
     if "claude" not in result:
