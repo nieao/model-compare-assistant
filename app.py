@@ -26,8 +26,6 @@ IS_WINDOWS = platform.system() == "Windows"
 # ===== 配置（支持环境变量覆盖，便于 Docker / 远程部署） =====
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434/api/chat")
 OLLAMA_BASE = os.environ.get("OLLAMA_BASE", "http://localhost:11434")  # 用于 /api/tags 等
-ASR_URL = os.environ.get("ASR_URL", "http://localhost:8099")
-TTS_URL = os.environ.get("TTS_URL", "http://localhost:8097")
 LMSTUDIO_URL = os.environ.get("LMSTUDIO_URL", "http://localhost:1234")  # LM Studio 默认端口
 CLAUDE_CMD = "claude.cmd" if IS_WINDOWS else "claude"
 CLAUDE_MODEL = "sonnet"
@@ -323,11 +321,6 @@ def _start_model_thread(model_key, system_prompt, user_prompt, result_queue, tem
 @app.route("/")
 def index():
     return send_from_directory(".", "test_full.html")
-
-
-@app.route("/pcm_processor.js")
-def pcm_js():
-    return send_from_directory(".", "pcm_processor.js", mimetype="application/javascript")
 
 
 @app.route("/set_keys", methods=["POST"])
@@ -964,22 +957,6 @@ def health():
         status["ollama"] = {"ok": True, "models": available_models}
     except Exception as e:
         status["ollama"] = {"ok": False, "error": str(e)}
-
-    # 检查 ASR
-    try:
-        req = urllib.request.Request(f"{ASR_URL}/health")
-        urllib.request.urlopen(req, timeout=3)
-        status["asr"] = {"ok": True}
-    except Exception:
-        status["asr"] = {"ok": False}
-
-    # 检查 TTS
-    try:
-        req = urllib.request.Request(f"{TTS_URL}/health")
-        urllib.request.urlopen(req, timeout=3)
-        status["tts"] = {"ok": True}
-    except Exception:
-        status["tts"] = {"ok": False}
 
     # 检查 LM Studio
     try:

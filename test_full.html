@@ -492,33 +492,6 @@ body::before {
 .btn-save-settings:hover { background: var(--dark); }
 
 /* 操作按钮 */
-.btn-asr {
-  width: 30px; height: 30px;
-  border: 1px solid var(--gray-100);
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.3s var(--ease);
-  color: var(--gray-500);
-  font-size: 0.9rem;
-}
-
-.btn-asr:hover { border-color: var(--warm); color: var(--warm); }
-
-.btn-asr.recording {
-  border-color: #c66;
-  color: #c66;
-  animation: pulse 1.5s ease infinite;
-}
-
-@keyframes pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(204, 102, 102, 0.3); }
-  50% { box-shadow: 0 0 0 8px rgba(204, 102, 102, 0); }
-}
-
 .btn-send {
   padding: 6px 14px;
   border: 1px solid var(--black);
@@ -767,21 +740,6 @@ body::before {
 }
 
 .star:hover, .star.active { color: var(--warm); }
-
-/* TTS 按钮 */
-.btn-tts {
-  margin-left: auto;
-  padding: 4px 12px;
-  border: 1px solid var(--gray-100);
-  border-radius: var(--radius);
-  background: transparent;
-  font-size: 0.72rem;
-  cursor: pointer;
-  color: var(--gray-500);
-  transition: all 0.3s var(--ease);
-}
-
-.btn-tts:hover { border-color: var(--warm); color: var(--warm); }
 
 /* ===== 底部投票栏 ===== */
 .vote-bar {
@@ -1136,8 +1094,6 @@ body::before {
     <div class="status-dots">
       <div class="status-dot-label"><div class="status-dot" id="dotOllama" title="Ollama"></div></div>
       <div class="status-dot-label"><div class="status-dot" id="dotLMStudio" title="LM Studio"></div></div>
-      <div class="status-dot-label"><div class="status-dot" id="dotASR" title="ASR"></div></div>
-      <div class="status-dot-label"><div class="status-dot" id="dotTTS" title="TTS"></div></div>
     </div>
     <div class="nav-controls">
       <input type="text" class="input-topic" id="inputTopic" placeholder="输入教学主题或问题...">
@@ -1171,7 +1127,6 @@ body::before {
         <div class="model-dropdown" id="modelDropdown"></div>
       </div>
 
-      <button class="btn-asr" id="btnASR" title="语音输入">&#9679;</button>
       <button class="btn-send" id="btnSend">发送</button>
       <button class="btn-settings" id="btnSettings" title="设置">&#9881;</button>
       <button class="btn-history" id="btnHistory">历史</button>
@@ -1250,7 +1205,6 @@ body::before {
             <span class="star" data-val="5">&#9733;</span>
           </div>
         </div>
-        <button class="btn-tts" onclick="speakPanel('a')">朗读</button>
       </div>
     </div>
 
@@ -1300,7 +1254,6 @@ body::before {
             <span class="star" data-val="5">&#9733;</span>
           </div>
         </div>
-        <button class="btn-tts" onclick="speakPanel('b')">朗读</button>
       </div>
     </div>
   </div>
@@ -1430,8 +1383,6 @@ body::before {
 <script>
 // ===== 状态 =====
 const API = '';
-const ASR_URL = 'http://localhost:8099';
-const TTS_URL = 'http://localhost:8097';
 
 let currentMode = 'explain';
 let currentLevel = 4;
@@ -1442,12 +1393,6 @@ let currentComparisonId = null;
 let panelTexts = { a: '', b: '' };
 let ratings = { a: {}, b: {} };
 
-// ASR 状态
-let isRecording = false;
-let audioContext = null;
-let mediaStream = null;
-let audioWorklet = null;
-let pcmChunks = [];
 
 // 难度描述
 const LEVEL_DESC = {
@@ -1481,7 +1426,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   syncKeysOnLoad();
 
   document.getElementById('btnSend').addEventListener('click', doGenerate);
-  document.getElementById('btnASR').addEventListener('click', toggleASR);
   document.getElementById('btnImportDemo').addEventListener('click', importDemoData);
   document.getElementById('inputTopic').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doGenerate(); }
@@ -1598,8 +1542,6 @@ async function checkHealth() {
     const data = await res.json();
     document.getElementById('dotOllama').className = `status-dot ${data.ollama?.ok ? 'ok' : 'fail'}`;
     document.getElementById('dotLMStudio').className = `status-dot ${data.lmstudio?.ok ? 'ok' : 'fail'}`;
-    document.getElementById('dotASR').className = `status-dot ${data.asr?.ok ? 'ok' : 'fail'}`;
-    document.getElementById('dotTTS').className = `status-dot ${data.tts?.ok ? 'ok' : 'fail'}`;
   } catch { /* 静默 */ }
 }
 
@@ -2013,121 +1955,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 });
-
-// ===== TTS =====
-async function speakPanel(panel) {
-  const text = panelTexts[panel];
-  if (!text) return;
-
-  try {
-    const res = await fetch(`${TTS_URL}/tts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text.slice(0, 500), engine: 'edge' }),
-    });
-    if (!res.ok) throw new Error('TTS 服务不可用');
-    const blob = await res.blob();
-    const audio = new Audio(URL.createObjectURL(blob));
-    audio.play();
-  } catch (err) {
-    console.error('TTS 失败:', err);
-  }
-}
-
-// ===== ASR =====
-async function toggleASR() {
-  const btn = document.getElementById('btnASR');
-
-  if (isRecording) {
-    // 停止录音
-    isRecording = false;
-    btn.classList.remove('recording');
-    if (mediaStream) {
-      mediaStream.getTracks().forEach(t => t.stop());
-      mediaStream = null;
-    }
-    if (audioContext) {
-      audioContext.close();
-      audioContext = null;
-    }
-
-    // 发送 PCM 数据
-    if (pcmChunks.length > 0) {
-      const wavBlob = pcmToWav(pcmChunks, 16000);
-      pcmChunks = [];
-      try {
-        const res = await fetch(`${ASR_URL}/transcribe_wav`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'audio/wav' },
-          body: wavBlob,
-        });
-        const data = await res.json();
-        if (data.text) {
-          document.getElementById('inputTopic').value += data.text;
-        }
-      } catch (err) {
-        console.error('ASR 失败:', err);
-      }
-    }
-    return;
-  }
-
-  // 开始录音
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000, channelCount: 1 } });
-    audioContext = new AudioContext({ sampleRate: 16000 });
-    await audioContext.audioWorklet.addModule('pcm_processor.js');
-    const source = audioContext.createMediaStreamSource(mediaStream);
-    audioWorklet = new AudioWorkletNode(audioContext, 'pcm-processor');
-    pcmChunks = [];
-
-    audioWorklet.port.onmessage = e => {
-      if (e.data.pcm) pcmChunks.push(new Float32Array(e.data.pcm));
-    };
-
-    source.connect(audioWorklet);
-    audioWorklet.connect(audioContext.destination);
-    isRecording = true;
-    btn.classList.add('recording');
-  } catch (err) {
-    console.error('麦克风权限获取失败:', err);
-  }
-}
-
-function pcmToWav(chunks, sampleRate) {
-  // 合并 PCM
-  let totalLen = 0;
-  chunks.forEach(c => totalLen += c.length);
-  const pcm = new Float32Array(totalLen);
-  let offset = 0;
-  chunks.forEach(c => { pcm.set(c, offset); offset += c.length; });
-
-  // 转 16-bit
-  const buf = new ArrayBuffer(44 + pcm.length * 2);
-  const view = new DataView(buf);
-  const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
-
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + pcm.length * 2, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, pcm.length * 2, true);
-
-  for (let i = 0; i < pcm.length; i++) {
-    const s = Math.max(-1, Math.min(1, pcm[i]));
-    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
-  }
-
-  return new Blob([buf], { type: 'audio/wav' });
-}
 
 // ===== 历史面板 =====
 function initHistory() {

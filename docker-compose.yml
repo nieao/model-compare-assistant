@@ -14,9 +14,6 @@ services:
       - OLLAMA_BASE=http://host.docker.internal:11434
       # LM Studio (host machine)
       - LMSTUDIO_URL=http://host.docker.internal:1234
-      # ASR / TTS (host machine)
-      - ASR_URL=http://host.docker.internal:8099
-      - TTS_URL=http://host.docker.internal:8097
       # API Keys (optional, can also set via web UI)
       # - DASHSCOPE_API_KEY=
       # - MINIMAX_API_KEY=
